@@ -64,6 +64,7 @@ export interface Field {
     ratio?: string;
     sound?: string;
     mode?: string;
+    h3Mode?: string;
     enhancePrompt?: string;
     offPeak?: string;
     folderPath?: string;

@@ -462,7 +462,8 @@ function withDefaultComfyUIProvider(settings: any) {
   if (comfyIndex >= 0) {
     const upgradedProviders = [...existingVideoProviders];
     const current = upgradedProviders[comfyIndex];
-    const currentModels = String(current?.modelName || '').split(',').map((value: string) => value.trim()).filter(Boolean);
+    const currentModels = String(current?.modelName || '').split(',').map((value: string) => value.trim()).filter(Boolean)
+      .filter((model: string) => model.toLowerCase() !== 'minimax-h3');
     upgradedProviders[comfyIndex] = {
       ...current,
       name: current?.name || 'ComfyUI 本地 MiniMax H3 路由',

@@ -93,7 +93,7 @@ test('read capabilities and tables', () => {
   assert.equal(caps.ok, true);
   assert.equal(caps.data.phase, 'phase4.7');
   assert.equal(caps.data.appVersion, JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version);
-  assert.equal(caps.data.actionDefinitionVersion, '1.9.1');
+  assert.equal(caps.data.actionDefinitionVersion, '1.10.0');
   assert.equal(caps.data.detail, 'summary');
   assert.deepEqual(Object.keys(caps.data.implementedActions[0]), ['name']);
   assert.equal(caps.data.features.actionDefinitions, true);
@@ -538,12 +538,13 @@ test('field.configure_ai is safe and field.update rejects direct ai config patch
 
   const ok = ws.execute(request('field.configure_ai', {
     tableId: 'table_1', fieldId: 'fld_video', config: {
-      prompt: '{Text}', model: 'minimax-h3-local', duration: '{Text}', ratio: '16:9', sound: false
+      prompt: '{Text}', model: 'minimax-h3-local', duration: '{Text}', ratio: '16:9', sound: false, h3Mode: '{H3模式}'
     }
   }, { confirmed: true }));
   assert.equal(ok.ok, true);
   assert.equal(ws.getSnapshot().tables[0].data.fields.find(f => f.id === 'fld_video').aiVideoConfig.modelTemplate, 'minimax-h3-local');
   assert.equal(ws.getSnapshot().tables[0].data.fields.find(f => f.id === 'fld_video').aiVideoConfig.duration, '{Text}');
+  assert.equal(ws.getSnapshot().tables[0].data.fields.find(f => f.id === 'fld_video').aiVideoConfig.h3Mode, '{H3模式}');
 });
 
 test('row.query supports OR, rowIds, sort and runtime current_view marker', () => {

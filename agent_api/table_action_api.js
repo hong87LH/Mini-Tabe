@@ -681,7 +681,7 @@ function normalizeAiConfig(field, rawConfig) {
   const byType = {
     aiText: new Set(['skill']),
     aiImage: new Set(['mode', 'quality', 'complexity', 'outputFormat', 'frameCount', 'frameDurationMs', 'count', 'size', 'folderPath', 'resolution', 'ratio', 'filenameTemplate', 'loraProfiles', 'isRetouchMode', 'saveToSourceFolder', 'scaleToSource']),
-    aiVideo: new Set(['duration', 'resolution', 'ratio', 'sound', 'mode', 'enhancePrompt', 'offPeak', 'folderPath', 'filenameTemplate', 'sourceVideo', 'sourceAudio'])
+    aiVideo: new Set(['duration', 'resolution', 'ratio', 'sound', 'mode', 'h3Mode', 'enhancePrompt', 'offPeak', 'folderPath', 'filenameTemplate', 'sourceVideo', 'sourceAudio'])
   };
   const allowed = new Set([...commonAllowed, ...byType[field.type]]);
   const unknown = Object.keys(rawConfig).filter(key => !allowed.has(key));
@@ -726,7 +726,7 @@ function normalizeAiConfig(field, rawConfig) {
     if ('sourceImage' in rawConfig) cfg.sourceImageTemplate = String(rawConfig.sourceImage ?? '');
     if ('sourceVideo' in rawConfig) cfg.sourceVideoTemplate = String(rawConfig.sourceVideo ?? '');
     if ('sourceAudio' in rawConfig) cfg.sourceAudioTemplate = String(rawConfig.sourceAudio ?? '');
-    for (const key of ['duration', 'resolution', 'ratio', 'mode', 'folderPath', 'filenameTemplate']) {
+    for (const key of ['duration', 'resolution', 'ratio', 'mode', 'h3Mode', 'folderPath', 'filenameTemplate']) {
       if (key in rawConfig) cfg[key] = String(rawConfig[key] ?? '');
     }
     for (const key of ['sound', 'enhancePrompt', 'offPeak']) {

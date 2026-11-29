@@ -1,8 +1,10 @@
-# AI Table Studio v2.8.3 · Table Action API v0.1 · Phase 4.7
+# AI Table Studio v2.8.4 · Table Action API v0.1 · Phase 4.7
 
 这是从 v2.6.3 分出的 Agent API 探索分支。v2.6.5 / Phase 4.7 在既有协作、完整编辑和长任务能力之上，继续降低 Agent 的调用成本，并补齐“远端已经失联、UI 仍显示处理中”的 Job 专项清理能力。
 
-当前主工程产品版本为 **v2.8.3**，Action Definition 为 **1.9.1**，协议 v0.1 / phase4.7 保持不变。Action 数量与参数以本地 action_definitions.js 和运行时 `system.get_capabilities` 为准。保存工程并重启 Electron 后加载新主进程和 preload。最新版本说明见 [v2.8.3 升级报告](../readme/90_版本记录/v2.8.3_智能裁切约束与安全写回.md)。
+当前主工程产品版本为 **v2.8.4**，Action Definition 为 **1.10.0**，协议 v0.1 / phase4.7 保持不变。Action 数量与参数以本地 action_definitions.js 和运行时 `system.get_capabilities` 为准。保存工程并重启 Electron 后加载新主进程和 preload。最新版本说明见 [v2.8.4 升级报告](../readme/90_版本记录/v2.8.4_MiniMax_H3视频双路由.md)。
+
+AI Video 的 `field.configure_ai` 保留原 `mode`，并新增 `h3Mode`（可写固定值或 `{字段名}`）供统一 `minimax-h3` 选择 `auto / shouweizhen / cankaosheng`。隐藏路由 `minimax-h3-api / minimax-h3-Ref-api` 可通过模型字段引用调用，不进入模型下拉候选。
 
 TT Image 2.6 可通过 `field.configure_ai` 配置 `complexity`、`outputFormat`、`frameCount`、`frameDurationMs`，四项均支持固定值或 `{字段名}`。生成前调用 `generation.preview`；`generation.get_capabilities` 的 `lingwuImageProfiles` 是模型别名、可用格式及参数能力的当前准确信息。`tt-image-2.6-guan` 不支持 SVG，预检会明确拒绝该组合。
 

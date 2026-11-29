@@ -1,7 +1,7 @@
 # ComfyUI MiniMax H3 参数与路由
 
 适用工程：AI Table Studio v2.6.3 后续分支  
-最后核对：2026-08-24  
+最后核对：2026-11-29
 当前事实来源：两份 Manifest、四份 API 模板、`comfyui_client.js`
 
 ## 1. 模型与路由
@@ -13,6 +13,8 @@ Manifest ID：minimax-h3-first-last-router
 推荐前台名：minimax-h3-local
 短别名：h3-fl
 ```
+
+旧兼容别名 `minimax-h3` 已在 v2.8.4 移除；该名称现在专用于灵晤统一 API。现有本地表格应使用 `minimax-h3-local`。
 
 | 图片数 | 实际路由 |
 |---:|---|
@@ -47,6 +49,8 @@ Manifest ID：minimax-h3-reference-router
 | Sampler | Euler | `res_multistep` |
 | Turbo LoRA | 使用 | 不使用 |
 | 推荐用途 | 测试和初筛 | 重要镜头 |
+
+前台新增的 `auto` 在本地工作流中等价于 Fast，不改变既有 `fast / quality` 语义。
 
 多参考 Fast 同时包含视觉参考与独立音频时，正式路由插入：
 

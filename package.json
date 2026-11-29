@@ -1,7 +1,7 @@
 {
   "name": "react-example",
   "private": true,
-  "version": "2.8.3",
+  "version": "2.8.4",
   "type": "module",
   "main": "main.js",
   "homepage": "./",
@@ -22,6 +22,7 @@
     "test:ui-workflows": "tsx --test tests/filtered_row_insertion.test.ts tests/review_media.test.ts tests/network_job_reconciliation.test.ts tests/smart_crop.test.ts tests/smart_crop_engine.test.mjs",
     "test:thumbnails": "node --test tests/thumbnail_scheduler.test.mjs",
     "test:media-formats": "node --test tests/media_output_inspector.test.mjs && tsx --test tests/media_file_types.test.ts",
+    "test:video-routing": "node --test tests/video_model_routing.test.mjs",
     "benchmark:thumbnails": "electron scripts/benchmark_thumbnails.cjs",
     "generate:action-schema": "node scripts/generate_table_action_schema.mjs",
     "test:action-api": "node --test agent_api/table_action_api.test.mjs agent_api/table_action_server.test.mjs scripts/table_action_client.test.mjs tests/network_job_cleanup.test.mjs && npm run test:generation-preview",

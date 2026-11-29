@@ -1,6 +1,6 @@
 # MiniMax H3 文生 / 首帧 / 首尾帧工作流
 
-工作流 ID：`minimax-h3-first-last-router`。推荐模型名：`minimax-h3-local`。支持 0 图文生、1 图首帧、2 图首尾帧，不接收参考视频或独立音频。
+工作流 ID：`minimax-h3-first-last-router`。推荐模型名：`minimax-h3-local`。支持 0 图文生、1 图首帧、2 图首尾帧，不接收参考视频或独立音频。v2.8.4 起不再接受旧别名 `minimax-h3`，避免与灵晤统一 API 同名。
 
 ## 环境与节点
 
@@ -25,6 +25,7 @@
 
 - Fast：6 步、Euler、Turbo LoRA；用于预览和低成本测试。
 - Quality：20 步、`res_multistep`；用于重要镜头。
+- Auto：兼容前台统一模式值，在本地按 Fast 执行。
 - 声音默认关闭；启用时保留模板的音频输出链。
 - 分辨率、比例、时长和输出路径由 Manifest Binding 注入，不直接修改 API JSON。
 

@@ -94,9 +94,11 @@ export class MediaJobRunner {
     }
 
     async createJob({ type, options }) {
-        const { prompt, model, params, count, apiKey, endpoint, ossConfig, comfyuiBatPath, tableId, recordId, fieldId, generationIndex, viewMode, downloadConfig, agentBatchId, agentIdempotencyKey } = options;
+        const { prompt, model, params: inputParams, count, apiKey, endpoint, ossConfig, comfyuiBatPath, tableId, recordId, fieldId, generationIndex, viewMode, downloadConfig, agentBatchId, agentIdempotencyKey } = options;
         const provider = normalizeProviderName(options.provider);
         const localJobId = crypto.randomUUID();
+        const params = { ...(inputParams || {}) };
+        let resolvedModel = model;
 
         // 1. Create Job with preparing phase
         await this.jobStore.upsert({
@@ -120,6 +122,17 @@ export class MediaJobRunner {
         try {
             if (provider === 'comfyui') {
                 await ensureComfyUIAvailable({ endpoint, batPath: comfyuiBatPath });
+            }
+            if (type === 'video' && provider !== 'comfyui') {
+                const { resolveH3VideoModelRoute } = await import('./video_param_mapper.js');
+                const route = resolveH3VideoModelRoute(model, {
+                    images: options.images,
+                    videos: options.videos,
+                    audio: options.audio
+                }, params);
+                resolvedModel = route.model;
+                if (route.h3Mode) params.h3Mode = route.h3Mode;
+                await this.jobStore.patch(localJobId, { resolvedModel });
             }
             await this.jobStore.patch(localJobId, { phase: 'uploading' });
 
@@ -186,7 +199,7 @@ export class MediaJobRunner {
             if (type === 'video' && provider !== 'comfyui') {
                 if (Object.keys(finalParams).length > 0) {
                     const { mapVideoParams } = await import('./video_param_mapper.js');
-                    finalParams = mapVideoParams(model, finalParams);
+                    finalParams = mapVideoParams(resolvedModel, finalParams);
                 }
             } else if (type === 'image' && provider !== 'comfyui') {
                 const { buildLingwuImageParams } = await import('./lingwu_image_model_profiles.js');
@@ -198,7 +211,7 @@ export class MediaJobRunner {
             // 4. POST createTask
             let startData;
             try {
-                startData = await client.createTask(model, prompt, provider === 'comfyui' ? { ...finalParams, mediaType: type } : finalParams, count || 1);
+                startData = await client.createTask(resolvedModel, prompt, provider === 'comfyui' ? { ...finalParams, mediaType: type } : finalParams, count || 1);
             } catch (e) {
                 if (e && e.submissionUnknown) {
                     await this.jobStore.patch(localJobId, { phase: 'submission_unknown', lastError: { stage: 'creating', message: e.message, submissionUnknown: true } });

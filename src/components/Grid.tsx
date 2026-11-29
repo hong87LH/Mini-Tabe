@@ -1,4 +1,5 @@
 import { normalizeImageControls, buildImageControlParams, getLingwuImageModelProfile, getTTImageModelCapabilities, isMinimaxH3ImageModel, isSeedream55ImageModel, isTT26ImageModel, listLingwuImageModelProfiles } from '../../lingwu_image_model_profiles.js';
+import { isSupportedH3VideoModel } from '../../video_param_mapper.js';
 import { composeLoraProfilePrompt, composeRegisteredWorkflowPrompt } from '../../comfyui/lora_prompt_policy.js';
 import { getFirstRetouchSourceItem, getRetouchCropAspectRatio, nearestImageAspectRatio, imageRatioRequest, retouchReferenceImages } from '../lib/retouchAspectRatio.js';
 import { reconcileNetworkJobCells } from '../lib/networkJobReconciliation';
@@ -91,9 +92,16 @@ const findEnabledProviderForModel = (
   categoryLabel: string,
   lang: 'en' | 'zh' = 'zh'
 ): any => {
-  const matches = getEnabledProviders(providerValue).filter(provider =>
-    parseProviderModels(provider).includes(modelName)
+  const enabledProviders = getEnabledProviders(providerValue);
+  const normalizedModelName = String(modelName || '').trim().toLowerCase();
+  const explicitMatches = enabledProviders.filter(provider => parseProviderDisplayModels(provider).some(value => value.toLowerCase() === normalizedModelName));
+  const aliasMatches = enabledProviders.filter(provider =>
+    String(provider?.modelAliases || '').split(',').map((value: string) => value.trim().toLowerCase()).filter(Boolean).includes(normalizedModelName)
   );
+  const h3FallbackMatches = explicitMatches.length === 0 && aliasMatches.length === 0 && isSupportedH3VideoModel(modelName)
+    ? enabledProviders.filter(provider => provider?.provider === 'lingwu')
+    : [];
+  const matches = explicitMatches.length > 0 ? explicitMatches : aliasMatches.length > 0 ? aliasMatches : h3FallbackMatches;
 
   if (matches.length === 0) {
     throw new Error(
@@ -4794,6 +4802,7 @@ export function Grid({ tableId, locateCellRequest, onLocateCellResult, viewMode 
            
            let resolution = resolveTemplateString(cfg.resolution || "1080P", data.fields, record).trim();
            let mode = resolveTemplateString(cfg.mode || "fast", data.fields, record).trim();
+           let h3Mode = resolveTemplateString(cfg.h3Mode || "auto", data.fields, record).trim();
            let durationRaw = resolveTemplateString(cfg.duration || "10", data.fields, record).trim();
            let duration = parseInt(durationRaw) || 10;
            
@@ -4858,6 +4867,7 @@ export function Grid({ tableId, locateCellRequest, onLocateCellResult, viewMode 
               resolution,
               aspectRatio: ratio,
               mode,
+              h3Mode,
               duration,
               sound: cfg.sound === 'true',
               enhancePrompt: cfg.enhancePrompt === 'true'
@@ -5419,6 +5429,7 @@ export function Grid({ tableId, locateCellRequest, onLocateCellResult, viewMode 
           .blockingReasons.forEach(reason => addReason(reason.code, reason.message, reason.details));
         const ratio = resolveTemplateString(cfg.ratio || '16:9', data.fields, record).replace(/：/g, ':').trim();
         const modeValue = resolveTemplateString(cfg.mode || 'fast', data.fields, record).trim();
+        const h3ModeValue = resolveTemplateString(cfg.h3Mode || 'auto', data.fields, record).trim();
         const output = resolveFilenameAndFolder(cfg.filenameTemplate || 'video', cfg.folderPath || '', data.fields, record);
         resolvedConfig = {
           ...resolvedConfig,
@@ -5427,6 +5438,7 @@ export function Grid({ tableId, locateCellRequest, onLocateCellResult, viewMode 
           resolution,
           ratio,
           mode: modeValue,
+          h3Mode: h3ModeValue,
           sound: cfg.sound === 'true',
           enhancePrompt: cfg.enhancePrompt === 'true',
           output: { folderPath: output.folderPath, filename: output.filename }
@@ -8011,9 +8023,10 @@ function HeaderCell({
                                    value={draftAiVideoConfig.mode || 'fast'}
                                    onChange={e => setDraftAiVideoConfig(prev => ({ ...prev, mode: e.target.value }))}
                                 >
-                                   {!['fast', 'quality'].includes((draftAiVideoConfig.mode || 'fast').toLowerCase()) && (
+                                   {!['auto', 'fast', 'quality'].includes((draftAiVideoConfig.mode || 'fast').toLowerCase()) && (
                                       <option value={draftAiVideoConfig.mode}>{draftAiVideoConfig.mode}</option>
                                    )}
+                                   <option value="auto">auto</option>
                                    <option value="fast">fast</option>
                                    <option value="quality">quality</option>
                                 </select>
@@ -8032,6 +8045,34 @@ function HeaderCell({
                               </div>
                             </div>
                           </div>
+                         {(String(draftAiVideoConfig.modelTemplate || '').trim().toLowerCase() === 'minimax-h3' || !!draftAiVideoConfig.h3Mode) && (
+                           <div className="flex flex-col">
+                             <label className="block text-[10px] text-gray-500 mb-1">H3 模式（统一 API）</label>
+                             <div className="flex items-stretch border border-gray-300 bg-white rounded">
+                               <select
+                                 className="min-w-0 flex-1 text-xs text-gray-700 p-1 outline-none bg-transparent"
+                                 value={draftAiVideoConfig.h3Mode || 'auto'}
+                                 onChange={e => setDraftAiVideoConfig(prev => ({ ...prev, h3Mode: e.target.value }))}
+                               >
+                                 {!['auto', 'shouweizhen', 'cankaosheng'].includes(String(draftAiVideoConfig.h3Mode || 'auto').toLowerCase()) && (
+                                   <option value={draftAiVideoConfig.h3Mode}>{draftAiVideoConfig.h3Mode}</option>
+                                 )}
+                                 <option value="auto">auto</option>
+                                 <option value="shouweizhen">shouweizhen</option>
+                                 <option value="cankaosheng">cankaosheng</option>
+                               </select>
+                               <div className="relative w-6 flex items-center justify-center border-l border-gray-200 hover:bg-gray-50 shrink-0">
+                                 <Plus className="w-3 h-3 text-gray-500" />
+                                 <select className="absolute inset-0 opacity-0 cursor-pointer text-[10px]" value="" onChange={e => { if (e.target.value) setDraftAiVideoConfig(prev => ({ ...prev, h3Mode: `{${e.target.value}}` })); }}>
+                                   <option value="">+ 引用</option>
+                                   {allFields.length > 0 && <optgroup label="所有列">
+                                     {allFields.map(f => <option key={f.id} value={f.name}>{f.name}</option>)}
+                                   </optgroup>}
+                                 </select>
+                               </div>
+                             </div>
+                           </div>
+                         )}
                          <div className="flex flex-col">
                             <label className="block text-[10px] text-gray-500 mb-1">时长 (秒)</label>
                             <div className="flex items-stretch border border-gray-300 bg-white rounded">

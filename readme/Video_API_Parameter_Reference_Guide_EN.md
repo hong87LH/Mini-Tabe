@@ -62,7 +62,28 @@
 
 ---
 
-## III. Parameter Flow Overview
+## III. MiniMax H3 Video (Lingwu)
+
+### Aggregate route names
+
+The following route IDs stay out of model suggestions by default and remain available through model field references. They also appear in model suggestions after the user explicitly adds them to a provider's `modelName` setting:
+
+| Route ID | Resolution |
+|---|---|
+| `minimax-h3-api` | no image → `hailuo-h3`; 1–2 ordered images → `hailuo-h3-shouweizhen` |
+| `minimax-h3-Ref-api` | images only → `hailuo-h3-cankaosheng`; any video/audio → `hailuo-h3-quannengcankao` |
+
+Raw IDs `minimax-h3`, `hailuo-h3`, `hailuo-h3-shouweizhen`, `hailuo-h3-cankaosheng`, and `hailuo-h3-quannengcankao` bypass second-stage routing. A raw ID appears in model suggestions only after the user explicitly adds it to a provider's `modelName` setting.
+
+### Modes and validation
+
+- Existing `mode` remains stable: `auto → default`, `fast → fast`, `quality → medium` for split APIs; local H3 maps `auto` to Fast.
+- Unified `minimax-h3` has no speed `version`. Its separate `h3Mode` (`h3_mode` and `h3mode` are accepted aliases) selects `auto / shouweizhen / cankaosheng`.
+- Duration is an integer from 4 to 15 seconds. First/last-frame generation follows the input frame and does not send an aspect ratio.
+- Image/video/audio limits are 9/3/3. All-reference generation rejects audio-only input.
+- Raw IDs skip routing but still receive model-specific parameter mapping and validation.
+
+## IV. Parameter Flow Overview
 
 ```
 ┌─────────────────────────────────────────────────────────────────────┐
@@ -90,7 +111,7 @@
 
 ---
 
-## IV. Common Error Quick Reference
+## V. Common Error Quick Reference
 
 | Error Message | Possible Cause | Fixed Solution |
 |--------------|---------------|---------------|
@@ -101,7 +122,7 @@
 
 ---
 
-## V. Recommended Config Combinations
+## VI. Recommended Config Combinations
 
 ### 🎯 Veo Series Recommendations
 | Scenario | Model | Recommended Params |

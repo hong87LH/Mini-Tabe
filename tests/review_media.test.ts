@@ -315,4 +315,29 @@ test('model suggestions omit disabled providers and removed model names', () => 
   providers[0].modelName='banana-2';
   assert.equal(JSON.stringify(context.models(providers)),JSON.stringify(['banana-2']));
   assert.equal(context.models([]).length,0);
+  providers[0].modelName='minimax-h3-api, minimax-h3-Ref-api, hailuo-h3';
+  assert.equal(JSON.stringify(context.models(providers)),JSON.stringify(['minimax-h3-api','minimax-h3-Ref-api','hailuo-h3']));
+});
+
+test('video provider matching prefers explicit models and only suggests configured H3 routes', () => {
+  const start=gridSource.indexOf('const normalizeProviderList =');
+  const end=gridSource.indexOf('type RetouchImageResize',start);
+  const code=ts.transpileModule(gridSource.slice(start,end)+';globalThis.findProvider=findEnabledProviderForModel;globalThis.models=getAllConfiguredModels;', {compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+  const context:any={
+    isSupportedH3VideoModel:(model:string)=>['minimax-h3-api','minimax-h3-ref-api','hailuo-h3'].includes(String(model).toLowerCase())
+  };
+  vm.runInNewContext(code,context);
+
+  const fallback={id:'fallback',provider:'lingwu',modelName:'other-video',enabled:true};
+  assert.equal(context.findProvider([fallback],'minimax-h3-api','视频').id,'fallback');
+  assert.equal(JSON.stringify(context.models([fallback])),JSON.stringify(['other-video']));
+
+  const configuredRoute={id:'route',provider:'lingwu',modelName:'minimax-h3-api, minimax-h3-Ref-api',enabled:true};
+  assert.equal(JSON.stringify(context.models([configuredRoute])),JSON.stringify(['minimax-h3-api','minimax-h3-Ref-api']));
+  assert.equal(context.findProvider([fallback,configuredRoute],'minimax-h3-api','视频').id,'route');
+
+  const explicit={id:'explicit',provider:'lingwu',modelName:'hailuo-h3',enabled:true};
+  const alias={id:'alias',provider:'lingwu',modelName:'other-video',modelAliases:'hailuo-h3',enabled:true};
+  assert.equal(context.findProvider([alias,explicit],'hailuo-h3','视频').id,'explicit');
+  assert.throws(()=>context.findProvider([fallback,{...fallback,id:'fallback-2'}],'minimax-h3-api','视频'),/多个视频 API 配置/);
 });
