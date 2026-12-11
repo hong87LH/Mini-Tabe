@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://hongs-ai-table.local/schema/table-action-api/0.1",
-  "title": "AI Table Studio 2.8.4 Table Action API v0.1 phase4.7",
+  "title": "AI Table Studio 2.8.5 Table Action API v0.1 phase4.7",
   "type": "object",
   "required": [
     "version",
@@ -1678,6 +1678,18 @@
                   },
                   "frameDurationMs": {
                     "type": "string"
+                  },
+                  "thinkingLevel": {
+                    "type": "string"
+                  },
+                  "background": {
+                    "type": "string"
+                  },
+                  "webSearch": {
+                    "type": [
+                      "boolean",
+                      "string"
+                    ]
                   },
                   "enhancePrompt": {
                     "type": [
@@ -5197,7 +5209,7 @@
       }
     }
   ],
-  "x-action-definition-version": "1.10.0",
-  "x-app-version": "2.8.4",
+  "x-action-definition-version": "1.10.1",
+  "x-app-version": "2.8.5",
   "x-phase": "phase4.7"
 }

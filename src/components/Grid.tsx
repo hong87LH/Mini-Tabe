@@ -1,4 +1,4 @@
-import { normalizeImageControls, buildImageControlParams, getLingwuImageModelProfile, getTTImageModelCapabilities, isMinimaxH3ImageModel, isSeedream55ImageModel, isTT26ImageModel, listLingwuImageModelProfiles } from '../../lingwu_image_model_profiles.js';
+import { normalizeImageControls, buildImageControlParams, getLingwuImageModelProfile, getTTImageModelCapabilities, isBanana3ImageModel, isMinimaxH3ImageModel, isSeedream55ImageModel, isTT26ImageModel, listLingwuImageModelProfiles } from '../../lingwu_image_model_profiles.js';
 import { isSupportedH3VideoModel } from '../../video_param_mapper.js';
 import { composeLoraProfilePrompt, composeRegisteredWorkflowPrompt } from '../../comfyui/lora_prompt_policy.js';
 import { getFirstRetouchSourceItem, getRetouchCropAspectRatio, nearestImageAspectRatio, imageRatioRequest, retouchReferenceImages } from '../lib/retouchAspectRatio.js';
@@ -4497,7 +4497,10 @@ export function Grid({ tableId, locateCellRequest, onLocateCellResult, viewMode 
             complexity: resolveTemplateString(cfg.complexity || 'medium', data.fields, record),
             outputFormat: resolveTemplateString(cfg.outputFormat || 'png', data.fields, record),
             frameCount: defaultGifControls ? '9' : resolveTemplateString(cfg.frameCount || '9', data.fields, record),
-            frameDurationMs: defaultGifControls ? '200' : resolveTemplateString(cfg.frameDurationMs || '200', data.fields, record)
+            frameDurationMs: defaultGifControls ? '200' : resolveTemplateString(cfg.frameDurationMs || '200', data.fields, record),
+            thinkingLevel: resolveTemplateString(cfg.thinkingLevel || 'minimal', data.fields, record),
+            background: resolveTemplateString(cfg.background || 'AUTO', data.fields, record),
+            webSearch: resolveTemplateString(cfg.webSearch || 'false', data.fields, record)
           };
           if (!cfg.mode) rawImageControls.mode = '';
           const imageControls = normalizeImageControls(rawImageControls);
@@ -5461,7 +5464,10 @@ export function Grid({ tableId, locateCellRequest, onLocateCellResult, viewMode 
           complexity: resolveTemplateString(cfg.complexity || 'medium', data.fields, record),
           outputFormat: resolveTemplateString(cfg.outputFormat || 'png', data.fields, record),
           frameCount: defaultGifControls ? '9' : resolveTemplateString(cfg.frameCount || '9', data.fields, record),
-          frameDurationMs: defaultGifControls ? '200' : resolveTemplateString(cfg.frameDurationMs || '200', data.fields, record)
+          frameDurationMs: defaultGifControls ? '200' : resolveTemplateString(cfg.frameDurationMs || '200', data.fields, record),
+          thinkingLevel: resolveTemplateString(cfg.thinkingLevel || 'minimal', data.fields, record),
+          background: resolveTemplateString(cfg.background || 'AUTO', data.fields, record),
+          webSearch: resolveTemplateString(cfg.webSearch || 'false', data.fields, record)
         };
         let providerImageParams: any = {};
         try {
@@ -5480,6 +5486,9 @@ export function Grid({ tableId, locateCellRequest, onLocateCellResult, viewMode 
           ...(providerImageParams.output_format ? { outputFormat: providerImageParams.output_format } : {}),
           ...(providerImageParams.frame_count ? { frameCount: providerImageParams.frame_count } : {}),
           ...(providerImageParams.frame_duration_ms ? { frameDurationMs: providerImageParams.frame_duration_ms } : {}),
+          ...(providerImageParams.thinkingLevel ? { thinkingLevel: providerImageParams.thinkingLevel } : {}),
+          ...(providerImageParams.background ? { background: providerImageParams.background } : {}),
+          ...('web_search' in providerImageParams ? { webSearch: providerImageParams.web_search } : {}),
           size: cfg.size || null,
           retouch: cfg.isRetouchMode === true,
            loraProfiles: loraValidation.appliedProfiles,
@@ -7068,6 +7077,7 @@ function HeaderCell({
   const selectedFunctionalLora = (draftAiImageConfig.loraProfiles || [])
     .find(profile => profile !== 'consistency') || '';
   const isTT26ImageConfig = isTT26ImageModel(configuredImageModel);
+  const isBanana3ImageConfig = isBanana3ImageModel(configuredImageModel);
   const isSeedream55ImageConfig = isSeedream55ImageModel(configuredImageModel);
   const isMinimaxH3ImageConfig = isMinimaxH3ImageModel(configuredImageModel);
   const showExtendedImageControls = isReferencedImageModel || isTT26ImageConfig;
@@ -7082,6 +7092,8 @@ function HeaderCell({
   const imageAspectRatioOptions = lingwuImageModelProfile.allowedAspectRatios || ['1:1', '16:9', '9:16', '4:3', '3:4'];
   const imageModelControls: Array<{ key: 'mode' | 'quality' | 'complexity'; label: string; fallback: string; options: string[][] }> = isSeedream55ImageConfig
     ? []
+    : isBanana3ImageConfig
+      ? []
     : isMinimaxH3ImageConfig
       ? [{ key: 'mode', label: '模型版本', fallback: 'standard', options: [['standard', 'standard'], ['highspeed', 'highspeed']] }]
       : [
@@ -7716,6 +7728,38 @@ function HeaderCell({
                            </div>
                          ))}
                        </div>}
+                       {isBanana3ImageConfig && (
+                         <div className="grid grid-cols-3 gap-2">
+                           {([
+                             { key: 'thinkingLevel', label: '生成模式', fallback: 'minimal', options: [['minimal', 'auto'], ['medium', 'mid'], ['high', 'high']] },
+                             { key: 'background', label: '背景', fallback: 'AUTO', options: [['AUTO', '自动'], ['OPAQUE', '不透明'], ['TRANSPARENT', '透明']] },
+                             { key: 'webSearch', label: '联网搜索', fallback: 'false', options: [['false', '关闭'], ['true', '开启']] }
+                           ] as const).map(control => (
+                             <div key={control.key}>
+                               <label className="block text-[10px] text-gray-500 mb-1">{control.label}</label>
+                               <div className="flex items-stretch border border-gray-300 bg-white rounded">
+                                 <div className="relative min-w-0 flex-1">
+                                   <select aria-label={control.label} className="w-full h-full text-xs text-gray-700 p-1 pr-4 outline-none bg-transparent appearance-none"
+                                     value={draftAiImageConfig[control.key] || control.fallback}
+                                     onChange={e => setDraftAiImageConfig(prev => ({ ...prev, [control.key]: e.target.value }))}>
+                                     {!control.options.some(option => option[0] === (draftAiImageConfig[control.key] || control.fallback)) && <option value={draftAiImageConfig[control.key]}>{draftAiImageConfig[control.key]}</option>}
+                                     {control.options.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                                   </select>
+                                   <div className="absolute right-1 top-1/2 -translate-y-1/2 pointer-events-none"><ChevronDown className="w-3 h-3 text-gray-500" /></div>
+                                 </div>
+                                 <div className="relative w-6 flex items-center justify-center border-l border-gray-200 hover:bg-gray-50 shrink-0">
+                                   <Plus className="w-3 h-3 text-gray-500" />
+                                   <select aria-label={`${control.label}引用字段`} title="引用字段" className="absolute inset-0 opacity-0 cursor-pointer text-[10px]" value=""
+                                     onChange={e => { if (e.target.value) setDraftAiImageConfig(prev => ({ ...prev, [control.key]: `{${e.target.value}}` })); }}>
+                                     <option value="">+ 引用</option>
+                                     {allFields.filter(f => f.id !== field.id).map(f => <option key={f.id} value={f.name}>{f.name}</option>)}
+                                   </select>
+                                 </div>
+                               </div>
+                             </div>
+                           ))}
+                         </div>
+                       )}
                        {showExtendedImageControls && (
                          <div className="rounded border border-gray-200 bg-gray-50/60 px-2 py-1.5 space-y-2">
                            <div className="flex items-center justify-between gap-3">

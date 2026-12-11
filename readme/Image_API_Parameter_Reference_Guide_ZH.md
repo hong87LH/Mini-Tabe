@@ -22,6 +22,7 @@
 | `tt-image-2.5` | 沿用 `imageSize + aspectRatio → size` 原有精确/近似换算，不改成新尺寸协议 | `version: flare / sunburst` | `quality` 原值 | 普通 WebP q90 |
 | `tt-image-2.6` | PNG/SVG 沿用尺寸与比例；GIF 不发送尺寸与比例 | `version: flare / sunburst` | `quality` + `complexity` + `output_format`；GIF 另传帧数/时长 | 普通 WebP q90 |
 | `gemini-3.1-flash-image-preview`（Nano 2） | `imageSize` 0.5K/1K/2K/4K，`aspectRatio` 原值 | `thinkingLevel: minimal / high` | 不发送，API 无独立画质映射 | Gemini JPEG q95，Profile 上限14张 |
+| `banana-3`（纳米香蕉 3 按次） | `imageSize` 1K/2K/4K/8K；支持常用比例及 1:4、4:1、1:8、8:1 | 独立 `thinkingLevel: minimal / medium / high` | `background: AUTO/OPAQUE/TRANSPARENT`；`web_search: true/false`；不发送 quality | Gemini JPEG q95，最多14张 |
 | `gemini-3-pro-image-preview` | `imageSize` 1K/2K/4K，`aspectRatio` 原值 | 明确配置时透传 `mode: auto/high` | 明确配置时透传 `quality` | Gemini JPEG q95，Profile 上限14张 |
 | `doubao-seedream-5-0-260128` | `size: 2K/3K`，`aspect_ratio`；0.5/1/2K→2K，3/4K→3K | 明确配置时透传 | 明确配置时透传 | 普通 WebP q90 |
 | `doubao-seedream-5-5-261028` | `size: 1K/1.5K/2K`，`aspect_ratio` 支持 8 种常用比例 | 不发送 | 固定 `output_format: png`，忽略格式字段 | 普通 WebP q90，最多10张 |
@@ -39,6 +40,10 @@ TT 2.5 兼容 `tt-image-2.5-token`、`tt-image-2.5-flare-token`、`tt-image-2.5-
 TT：`params = { size: "1024x1024", version: "sunburst", quality: "max" }`。
 
 Nano 2：`params = { imageSize: "1K", aspectRatio: "1:1", thinkingLevel: "high" }`。没有 `quality` 是正确行为；没有 `thinkingLevel` 才是模式未传递。
+
+Banana 3：`params = { imageSize: "8K", aspectRatio: "1:8", thinkingLevel: "medium", background: "TRANSPARENT", web_search: true }`。默认仍为工程通用的 `1K + 1:1`，并补入 `minimal + AUTO + false`；透明背景由服务端返回带透明通道的 PNG，不新增通用格式选择。
+
+界面继续使用各图片模型共用的“生成模式”表达：Banana 3 的 `auto / mid / high` 分别映射为 `thinkingLevel: minimal / medium / high`，并与“背景、联网搜索”合并显示在同一行；底层字段名保持平台原始契约。
 
 即梦 5.5：`params = { size: "1.5K", aspect_ratio: "21:9", output_format: "png" }`。MiniMax H3 图像：`params = { resolution: "4K", aspect_ratio: "3:1", version: "highspeed", output_format: "png" }`。两条普通位图路线遵循表格统一 PNG 规则，不新增格式选择；TT 2.6 的 SVG/GIF 专属设置保持独立。
 

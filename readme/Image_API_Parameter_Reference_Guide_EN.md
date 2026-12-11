@@ -5,6 +5,10 @@
 >
 > **This revision adds back**: the original `Gemini Custom` / Nano Banana-compatible image-size logic and a clear separation between `Gemini Format`, `Gemini Custom`, and `Lingwu Format`.
 
+## Current Banana 3 route
+
+`banana-3` uses the Lingwu media protocol (`POST /v1/media/generate`) rather than the Renderer-side Gemini Custom branch. Its dedicated profile supports 1K/2K/4K/8K, 14 documented aspect ratios including 1:4/4:1/1:8/8:1, up to 14 reference images, `thinkingLevel` (`minimal`/`medium`/`high`), `background` (`AUTO`/`OPAQUE`/`TRANSPARENT`), and `web_search` (`true`/`false`). The shared UI default remains `1K + 1:1`; the adapter adds `minimal + AUTO + false`. The UI presents these as one row—Generation mode (`auto`/`mid`/`high`), Background, and Web search—while preserving the provider's original parameter names in requests. Transparent output is requested through `background: TRANSPARENT` and does not create a second generic output-format selector.
+
 ---
 
 # Image API Parameter Mapping Reference Guide

@@ -1,8 +1,8 @@
-# AI Table Studio v2.8.4 · Table Action API v0.1 · Phase 4.7
+# AI Table Studio v2.8.5 · Table Action API v0.1 · Phase 4.7
 
 这是从 v2.6.3 分出的 Agent API 探索分支。v2.6.5 / Phase 4.7 在既有协作、完整编辑和长任务能力之上，继续降低 Agent 的调用成本，并补齐“远端已经失联、UI 仍显示处理中”的 Job 专项清理能力。
 
-当前主工程产品版本为 **v2.8.4**，Action Definition 为 **1.10.0**，协议 v0.1 / phase4.7 保持不变。Action 数量与参数以本地 action_definitions.js 和运行时 `system.get_capabilities` 为准。保存工程并重启 Electron 后加载新主进程和 preload。最新版本说明见 [v2.8.4 升级报告](../readme/90_版本记录/v2.8.4_MiniMax_H3视频双路由.md)。
+当前主工程产品版本为 **v2.8.5**，Action Definition 为 **1.10.1**，协议 v0.1 / phase4.7 保持不变。Action 数量与参数以本地 action_definitions.js 和运行时 `system.get_capabilities` 为准。保存工程并重启 Electron 后加载新主进程和 preload。最新版本说明见 [v2.8.5 升级报告](../readme/90_版本记录/v2.8.5_Banana_3图片模型.md)。
 
 AI Video 的 `field.configure_ai` 保留原 `mode`，并新增 `h3Mode`（可写固定值或 `{字段名}`）供统一 `minimax-h3` 选择 `auto / shouweizhen / cankaosheng`。隐藏路由 `minimax-h3-api / minimax-h3-Ref-api` 可通过模型字段引用调用，不进入模型下拉候选。
 

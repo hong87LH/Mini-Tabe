@@ -601,7 +601,7 @@ test('image adapters submit exact model and controls to local mock transport, in
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   try {
     const client=new LingwuClient('mock-only',`http://127.0.0.1:${server.address().port}`);
-    for(const model of ['tt-image-2.5','tt-image-2.6','tt-image-2.6-guan','banana-2.1','gemini-3.1-flash-image-preview','banana-pro','gpt-image-2','gpt-image-2-guan','doubao-seedream-5-0-260128','doubao-seedream-5-5-261028','minimax-h3-image']) {
+    for(const model of ['tt-image-2.5','tt-image-2.6','tt-image-2.6-guan','banana-2.1','banana-3','gemini-3.1-flash-image-preview','banana-pro','gpt-image-2','gpt-image-2-guan','doubao-seedream-5-0-260128','doubao-seedream-5-5-261028','minimax-h3-image']) {
       for(const images of [[],['https://example.invalid/reference.png']]) {
         const params=buildLingwuImageParams({model,params:{imageSize:'1K',aspectRatio:'1:1',mode:'high',quality:'max',images}});
         await client.createTask(model,'test',params,1);
@@ -613,6 +613,12 @@ test('image adapters submit exact model and controls to local mock transport, in
           assert.equal(sent.body.params.thinkingLevel,'high');
           assert.ok(!('quality' in sent.body.params));assert.ok(!('mode' in sent.body.params));
         }
+        if(model==='banana-3') {
+          assert.equal(sent.body.params.thinkingLevel,'high');
+          assert.equal(sent.body.params.background,'AUTO');
+          assert.equal(sent.body.params.web_search,false);
+          assert.ok(!('quality' in sent.body.params));assert.ok(!('mode' in sent.body.params));
+        }
         if(model==='tt-image-2.5') {
           assert.equal(sent.body.params.size,'1024x1024');assert.equal(sent.body.params.version,'sunburst');assert.equal(sent.body.params.quality,'max');
           assert.ok(!('resolution' in sent.body.params));assert.ok(!('aspect_ratio' in sent.body.params));
@@ -622,7 +628,7 @@ test('image adapters submit exact model and controls to local mock transport, in
         }
       }
     }
-    assert.equal(captured.length,22);
+    assert.equal(captured.length,24);
   } finally {await new Promise(resolve=>server.close(resolve));}
 });
 
@@ -676,6 +682,33 @@ test('banana-2.1 follows its documented Flash-style parameter contract', async (
   }
   assert.deepEqual(buildLingwuImageParams({model,params:{}}),{imageSize:'1K',aspectRatio:'1:1',thinkingLevel:'minimal'});
   assert.equal(buildLingwuImageParams({model,params:{imageSize:'0.5K'}}).imageSize,'1K');
+});
+
+test('banana-3 follows its dedicated media parameter contract', async () => {
+  const {buildImageControlParams,buildLingwuImageParams,getLingwuImageModelProfile,listLingwuImageModelProfiles}=await import('../lingwu_image_model_profiles.js');
+  const model='banana-3';
+  const profile=getLingwuImageModelProfile(model);
+  assert.equal(profile.requestMode,'banana-3-media');
+  assert.equal(profile.maxReferenceImages,14);
+  assert.deepEqual(profile.allowedImageSizes,['1K','2K','4K','8K']);
+  assert.deepEqual(profile.allowedAspectRatios,['1:1','2:3','3:2','3:4','4:3','4:5','5:4','9:16','16:9','21:9','1:4','4:1','1:8','8:1']);
+  assert.deepEqual(buildLingwuImageParams({model,params:{}}),{
+    thinkingLevel:'minimal',background:'AUTO',web_search:false,imageSize:'1K',aspectRatio:'1:1'
+  });
+  const images=Array.from({length:14},(_,i)=>`https://example.invalid/${i}.png`);
+  assert.deepEqual(buildLingwuImageParams({model,params:{
+    imageSize:'8K',aspectRatio:'1:8',thinkingLevel:'medium',background:'TRANSPARENT',webSearch:'true',images,mode:'auto',quality:'max'
+  }}),{
+    imageSize:'8K',aspectRatio:'1:8',images,thinkingLevel:'medium',background:'TRANSPARENT',web_search:true
+  });
+  assert.deepEqual(buildImageControlParams(model,{mode:'high'}),{thinkingLevel:'high',background:'AUTO',web_search:false});
+  assert.throws(()=>buildImageControlParams(model,{thinkingLevel:'deep'}),/思考等级/);
+  assert.throws(()=>buildImageControlParams(model,{background:'alpha'}),/背景/);
+  assert.throws(()=>buildImageControlParams(model,{webSearch:'maybe'}),/联网搜索/);
+  assert.throws(()=>buildLingwuImageParams({model,params:{images:Array(15).fill('ref.png')}}),/最多支持 14 张/);
+  const capabilities=listLingwuImageModelProfiles().find(item=>item.models.includes(model));
+  assert.deepEqual(capabilities.controls,['imageSize','aspectRatio','thinkingLevel','background','web_search']);
+  assert.deepEqual(capabilities.outputFormats,['png']);
 });
 
 

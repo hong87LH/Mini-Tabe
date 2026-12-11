@@ -1,11 +1,11 @@
-// AI Table Studio v2.8.4 / Table Action API Phase 4.7
+// AI Table Studio v2.8.5 / Table Action API Phase 4.7
 // Single source of truth for action metadata, parameter schemas, CLI help and
 // the generated HTTP JSON Schema artifact.
 
 export const TABLE_ACTION_API_VERSION = '0.1';
 export const TABLE_ACTION_API_PHASE = 'phase4.7';
-export const TABLE_ACTION_APP_VERSION = '2.8.4';
-export const ACTION_DEFINITION_VERSION = '1.10.0';
+export const TABLE_ACTION_APP_VERSION = '2.8.5';
+export const ACTION_DEFINITION_VERSION = '1.10.1';
 
 const id = { type: 'string', minLength: 1 };
 const text = { type: 'string' };
@@ -236,11 +236,14 @@ export const ACTION_DEFINITIONS = {
       outputFormat: text,
       frameCount: text,
       frameDurationMs: text,
+      thinkingLevel: text,
+      background: text,
+      webSearch: { type: ['boolean', 'string'] },
       enhancePrompt: { type: ['boolean', 'string'] },
       offPeak: { type: ['boolean', 'string'] }
     }, [], { minProperties: 1 })
   }, ['tableId', 'fieldId', 'config']), {
-    notes: ['loraProfiles 可写已登记 Profile ID，也可写 {字段名}；字段值按行解析，多个 ID 使用逗号、分号或换行分隔。', 'TT Image 2.6 支持 complexity、outputFormat、frameCount、frameDurationMs，均可写固定值或 {字段名}。', 'MiniMax H3 统一 API 使用 h3Mode=auto/shouweizhen/cankaosheng；旧 mode 继续表示 auto/fast/quality。']
+    notes: ['loraProfiles 可写已登记 Profile ID，也可写 {字段名}；字段值按行解析，多个 ID 使用逗号、分号或换行分隔。', 'TT Image 2.6 支持 complexity、outputFormat、frameCount、frameDurationMs，均可写固定值或 {字段名}。', 'Banana 3 支持 thinkingLevel=minimal/medium/high、background=AUTO/OPAQUE/TRANSPARENT 与 webSearch=true/false，均可写固定值或 {字段名}。', 'MiniMax H3 统一 API 使用 h3Mode=auto/shouweizhen/cankaosheng；旧 mode 继续表示 auto/fast/quality。']
   }),
   'field.delete': destructive('删除字段并清理记录值、引用与 Cell Link', object({ tableId: id, fieldId: id }, ['tableId', 'fieldId'])),
   'field.convert.preview': read('预览字段类型转换影响，不修改数据', object({ tableId: id, fieldId: id, targetType: nonEmptyText }, ['tableId', 'fieldId', 'targetType'])),

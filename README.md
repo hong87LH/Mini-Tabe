@@ -56,7 +56,7 @@ Hong's AI Table Studio/
 
 ## Version Timeline
 
-### v2.4.9 → v2.8.4
+### v2.4.9 → v2.8.5
 
 ```text
 v2.4.9   同模型 Provider 协议切换
@@ -97,6 +97,7 @@ v2.8.0   Qwen 人物 LoRA / 即梦 5.5 / MiniMax H3 图片模型
 v2.8.2   双模型智能裁切 / 发顶与服装轮廓 / 近似比例
 v2.8.3   裁切软硬约束 / 媒体身份安全写回 / 批量幂等
 v2.8.4   MiniMax H3 视频聚合双路由 / 原始模型直连 / h3Mode
+v2.8.5   Banana 3 图片模型 / 8K 与超长比例 / 透明背景 / 联网搜索
 ```
 
 ### Release Notes
@@ -111,3 +112,4 @@ v2.8.4   MiniMax H3 视频聚合双路由 / 原始模型直连 / h3Mode
 - [v2.8.2 · 双模型智能裁切](readme/90_版本记录/v2.8.2_智能裁切双模型轮廓版.md)
 - [v2.8.3 · 智能裁切约束与安全写回](readme/90_版本记录/v2.8.3_智能裁切约束与安全写回.md)
 - [v2.8.4 · MiniMax H3 视频聚合双路由](readme/90_版本记录/v2.8.4_MiniMax_H3视频双路由.md)
+- [v2.8.5 · Banana 3 图片模型](readme/90_版本记录/v2.8.5_Banana_3图片模型.md)

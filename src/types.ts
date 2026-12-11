@@ -44,6 +44,9 @@ export interface Field {
     outputFormat?: string;
     frameCount?: string;
     frameDurationMs?: string;
+    thinkingLevel?: string;
+    background?: string;
+    webSearch?: string;
     count?: number;
     size?: string;
     folderPath?: string;

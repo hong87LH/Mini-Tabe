@@ -680,7 +680,7 @@ function normalizeAiConfig(field, rawConfig) {
   const commonAllowed = new Set(['prompt', 'refFields', 'model', 'sourceImage']);
   const byType = {
     aiText: new Set(['skill']),
-    aiImage: new Set(['mode', 'quality', 'complexity', 'outputFormat', 'frameCount', 'frameDurationMs', 'count', 'size', 'folderPath', 'resolution', 'ratio', 'filenameTemplate', 'loraProfiles', 'isRetouchMode', 'saveToSourceFolder', 'scaleToSource']),
+    aiImage: new Set(['mode', 'quality', 'complexity', 'outputFormat', 'frameCount', 'frameDurationMs', 'thinkingLevel', 'background', 'webSearch', 'count', 'size', 'folderPath', 'resolution', 'ratio', 'filenameTemplate', 'loraProfiles', 'isRetouchMode', 'saveToSourceFolder', 'scaleToSource']),
     aiVideo: new Set(['duration', 'resolution', 'ratio', 'sound', 'mode', 'h3Mode', 'enhancePrompt', 'offPeak', 'folderPath', 'filenameTemplate', 'sourceVideo', 'sourceAudio'])
   };
   const allowed = new Set([...commonAllowed, ...byType[field.type]]);
@@ -704,9 +704,10 @@ function normalizeAiConfig(field, rawConfig) {
     const cfg = { ...(field.aiImageConfig || {}) };
     if ('model' in rawConfig) cfg.modelTemplate = String(rawConfig.model ?? '');
     if ('sourceImage' in rawConfig) cfg.sourceImageTemplate = String(rawConfig.sourceImage ?? '');
-    for (const key of ['mode', 'quality', 'complexity', 'outputFormat', 'frameCount', 'frameDurationMs', 'size', 'folderPath', 'resolution', 'ratio', 'filenameTemplate']) {
+    for (const key of ['mode', 'quality', 'complexity', 'outputFormat', 'frameCount', 'frameDurationMs', 'thinkingLevel', 'background', 'size', 'folderPath', 'resolution', 'ratio', 'filenameTemplate']) {
       if (key in rawConfig) cfg[key] = String(rawConfig[key] ?? '');
     }
+    if ('webSearch' in rawConfig) cfg.webSearch = rawConfig.webSearch === true || rawConfig.webSearch === 'true' ? 'true' : rawConfig.webSearch === false || rawConfig.webSearch === 'false' ? 'false' : String(rawConfig.webSearch ?? '');
     if ('count' in rawConfig) {
       const count = Number(rawConfig.count);
       if (!Number.isInteger(count) || count < 1 || count > 20) return { error: 'count must be an integer between 1 and 20' };

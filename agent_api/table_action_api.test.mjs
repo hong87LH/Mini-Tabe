@@ -93,7 +93,7 @@ test('read capabilities and tables', () => {
   assert.equal(caps.ok, true);
   assert.equal(caps.data.phase, 'phase4.7');
   assert.equal(caps.data.appVersion, JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version);
-  assert.equal(caps.data.actionDefinitionVersion, '1.10.0');
+  assert.equal(caps.data.actionDefinitionVersion, '1.10.1');
   assert.equal(caps.data.detail, 'summary');
   assert.deepEqual(Object.keys(caps.data.implementedActions[0]), ['name']);
   assert.equal(caps.data.features.actionDefinitions, true);
@@ -753,12 +753,12 @@ test('HTTP JSON Schema accepts phase 4 envelope and rejects unknown actions', ()
   assert.equal(validate(request('not.real', {})), false);
 });
 
-test('image mode, quality and LoRA profiles persist through safe AI configuration without touching video', async () => {
+test('image controls and LoRA profiles persist through safe AI configuration without touching video', async () => {
   const workspace = createInMemoryWorkspace(base);
   const created = await workspace.execute(request('table.create', {name:'Image controls',tableId:'image_controls'}, {confirmed:true}));
   assert.equal(created.ok,true);
   await workspace.execute(request('field.create',{tableId:'image_controls',fieldId:'image',name:'Image',type:'aiImage'},{confirmed:true}));
-  const configured = await workspace.execute(request('field.configure_ai',{tableId:'image_controls',fieldId:'image',config:{mode:'{模式}',quality:'{画质}',complexity:'{复杂度}',outputFormat:'{格式}',frameCount:'{帧数}',frameDurationMs:'{帧时长}',loraProfiles:['consistency','{功能LoRA}','consistency']}},{confirmed:true}));
+  const configured = await workspace.execute(request('field.configure_ai',{tableId:'image_controls',fieldId:'image',config:{mode:'{模式}',quality:'{画质}',complexity:'{复杂度}',outputFormat:'{格式}',frameCount:'{帧数}',frameDurationMs:'{帧时长}',thinkingLevel:'{思考等级}',background:'{背景}',webSearch:'{联网搜索}',loraProfiles:['consistency','{功能LoRA}','consistency']}},{confirmed:true}));
   assert.equal(configured.ok,true);
   const schema=await workspace.execute(request('table.get_schema',{tableId:'image_controls'}));
   const field=schema.data.fields.find(f=>f.id==='image');
@@ -768,6 +768,9 @@ test('image mode, quality and LoRA profiles persist through safe AI configuratio
   assert.equal(field.aiImageConfig.outputFormat,'{格式}');
   assert.equal(field.aiImageConfig.frameCount,'{帧数}');
   assert.equal(field.aiImageConfig.frameDurationMs,'{帧时长}');
+  assert.equal(field.aiImageConfig.thinkingLevel,'{思考等级}');
+  assert.equal(field.aiImageConfig.background,'{背景}');
+  assert.equal(field.aiImageConfig.webSearch,'{联网搜索}');
   assert.deepEqual(field.aiImageConfig.loraProfiles,['consistency','{功能LoRA}']);
   const invalid = await workspace.execute(request('field.configure_ai',{tableId:'image_controls',fieldId:'image',config:{loraProfiles:'consistency'}},{confirmed:true}));
   assert.equal(invalid.ok,false);

@@ -10,6 +10,7 @@ export function normalizeImageControls(params = {}) {
 }
 
 export const isNano2ImageModel = model => ['gemini-3.1-flash-image-preview', 'gemini-3.1-flash-image', 'banana-2', 'banana-2.1'].includes(normalizeLingwuModelName(model));
+export const isBanana3ImageModel = model => normalizeLingwuModelName(model) === 'banana-3';
 export const isTT25ImageModel = model => /^tt-image-2\.5(?:-(?:flare|sunburst))?(?:-token)?$/.test(normalizeLingwuModelName(model));
 export const isTT26ImageModel = model => /^tt-image-2\.6(?:-guan)?$/.test(normalizeLingwuModelName(model));
 export const isSeedream55ImageModel = model => normalizeLingwuModelName(model) === 'doubao-seedream-5-5-261028';
@@ -29,6 +30,43 @@ const TT26_FORMAT_ALIASES = {
 };
 const TT26_FRAME_COUNTS = new Set([4, 6, 9, 12, 16]);
 const TT26_FRAME_DURATIONS = new Set([100, 200, 300, 500, 1000]);
+const BANANA3_THINKING_ALIASES = {
+  minimal: 'minimal', '最低': 'minimal', '简洁': 'minimal',
+  medium: 'medium', mid: 'medium', '中': 'medium', '中等': 'medium',
+  high: 'high', '高': 'high'
+};
+const BANANA3_BACKGROUND_ALIASES = {
+  auto: 'AUTO', '自动': 'AUTO',
+  opaque: 'OPAQUE', '不透明': 'OPAQUE',
+  transparent: 'TRANSPARENT', '透明': 'TRANSPARENT', '透明背景': 'TRANSPARENT'
+};
+
+function normalizeBooleanControl(value, fallback, label) {
+  if (value === undefined || value === null || value === '') return fallback;
+  if (value === true || value === false) return value;
+  const normalized = String(value).trim().toLowerCase();
+  if (['true', '1', 'yes', 'on', '是', '开启'].includes(normalized)) return true;
+  if (['false', '0', 'no', 'off', '否', '关闭'].includes(normalized)) return false;
+  throw new Error(`${label}须为 true 或 false`);
+}
+
+export function normalizeBanana3ImageControls(params = {}, normalizedMode = 'standard') {
+  const thinkingRaw = String(params.thinkingLevel || '').trim().toLowerCase();
+  const thinkingLevel = thinkingRaw
+    ? BANANA3_THINKING_ALIASES[thinkingRaw]
+    : (normalizedMode === 'enhanced' ? 'high' : 'minimal');
+  if (!thinkingLevel) throw new Error('Banana 3 思考等级须为 minimal、medium 或 high');
+
+  const backgroundRaw = String(params.background || 'AUTO').trim().toLowerCase();
+  const background = BANANA3_BACKGROUND_ALIASES[backgroundRaw];
+  if (!background) throw new Error('Banana 3 背景须为 AUTO、OPAQUE 或 TRANSPARENT');
+
+  return {
+    thinkingLevel,
+    background,
+    web_search: normalizeBooleanControl(params.webSearch ?? params.web_search, false, 'Banana 3 联网搜索')
+  };
+}
 
 export function getTTImageModelCapabilities(model) {
   const normalized = normalizeLingwuModelName(model);
@@ -81,6 +119,7 @@ export function normalizeTT26ImageControls(params = {}, model = 'tt-image-2.6') 
 
 export function listLingwuImageModelProfiles() {
   return [
+    { family: 'banana-3', models: ['banana-3'], outputFormats: ['png'], controls: ['imageSize', 'aspectRatio', 'thinkingLevel', 'background', 'web_search'], maxReferenceImages: 14 },
     { family: 'seedream-5.5', models: ['doubao-seedream-5-5-261028'], outputFormats: ['png'], controls: ['size', 'aspect_ratio'], maxReferenceImages: 10 },
     { family: 'minimax-h3-image', models: ['minimax-h3-image'], outputFormats: ['png'], controls: ['version', 'aspect_ratio', 'resolution'], maxReferenceImages: 16 },
     { family: 'tt-image-2.5', models: ['tt-image-2.5', 'tt-image-2.5-flare', 'tt-image-2.5-sunburst', 'tt-image-2.5-token', 'tt-image-2.5-flare-token', 'tt-image-2.5-sunburst-token'], outputFormats: ['png', 'jpeg', 'webp'], controls: ['version', 'quality'] },
@@ -91,6 +130,7 @@ export function listLingwuImageModelProfiles() {
 
 export function buildImageControlParams(model, params = {}, protocol = 'media') {
   const controls = normalizeImageControls(params);
+  if (isBanana3ImageModel(model)) return normalizeBanana3ImageControls(params, controls.mode);
   if (isSeedream55ImageModel(model)) return { output_format: 'png' };
   if (isMinimaxH3ImageModel(model)) {
     return {
@@ -123,6 +163,15 @@ export const LEGACY_LINGWU_PROFILE = {
 };
 
 export const LINGWU_IMAGE_MODEL_PROFILES = {
+  'banana-3': {
+    id: 'lingwu-banana-3-per-call',
+    requestMode: 'banana-3-media',
+    referenceProfileId: 'gemini-jpeg-q95-v1',
+    allowedImageSizes: ['1K', '2K', '4K', '8K'],
+    allowedAspectRatios: ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9', '1:4', '4:1', '1:8', '8:1'],
+    outputFormats: ['png'],
+    maxReferenceImages: 14
+  },
   'doubao-seedream-5-5-261028': {
     id: 'lingwu-doubao-seedream-5.5',
     requestMode: 'seedream-5.5-media',
@@ -343,6 +392,16 @@ export function buildMinimaxH3ImageParams(input, profile = LINGWU_IMAGE_MODEL_PR
   return params;
 }
 
+export function buildBanana3Params(input, profile = LINGWU_IMAGE_MODEL_PROFILES['banana-3']) {
+  const params = { ...input };
+  assertReferenceImageLimit(params, profile);
+  params.imageSize = normalizeProfileEnum(String(params.imageSize || '').toUpperCase(), profile.allowedImageSizes, '1K');
+  params.aspectRatio = normalizeProfileEnum(params.aspectRatio, profile.allowedAspectRatios, '1:1');
+  delete params.webSearch;
+  delete params.output_format;
+  return params;
+}
+
 export function buildLingwuImageParams({ model, params }) {
   const profile = getLingwuImageModelProfile(model);
   const input = { ...(params || {}) };
@@ -354,6 +413,10 @@ export function buildLingwuImageParams({ model, params }) {
   delete input.outputFormat;
   delete input.frameCount;
   delete input.frameDurationMs;
+  delete input.thinkingLevel;
+  delete input.background;
+  delete input.webSearch;
+  delete input.web_search;
   Object.assign(input, controlParams);
 
 
@@ -365,6 +428,10 @@ export function buildLingwuImageParams({ model, params }) {
       imageSize,
       aspectRatio
     };
+  }
+
+  if (profile.requestMode === 'banana-3-media') {
+    return buildBanana3Params(input, profile);
   }
 
   if (profile.requestMode === 'jimeng') {
