@@ -616,6 +616,13 @@ ipcMain.handle('query-network-job', async (event, localJobId) => {
   return stripSensitiveInfo(job);
 });
 
+ipcMain.handle('get-layer-access', () => tableActionServer.layerAccess());
+ipcMain.handle('set-layer-access', (_event,value) => tableActionServer.setLayerAccess(value));
+ipcMain.handle('layer-command', async (_event, request) => {
+  const { layerCommand } = await import('./layer_composer.js');
+  const policy=tableActionServer?.layerAccess();
+  return layerCommand(request, path.join(app.getPath('userData'), 'downloads'),policy?.enabled?policy.roots:[]);
+});
 ipcMain.handle('open-local-file', async (event, localPath) => {
   const { shell } = await import('electron');
   return shell.showItemInFolder(localPath);

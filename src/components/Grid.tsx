@@ -1,3 +1,7 @@
+import { recoverNamedGroups, initGroup, ungroupItem as stripLayer, layerSets, works, jobItems, cloneCellLayers } from '../../agent_api/layer_model.js';
+import { Layers as ReviewLayers } from "lucide-react";
+import { renderLayerStrip, LayerBadge, useLayerPanel, stepWork, runLayers } from './LayerPanel';
+import { exportScopes, exportUnits, nameUnits, avoidGroupCollisions } from '../../agent_api/layer_export.js';
 import { normalizeImageControls, buildImageControlParams, getLingwuImageModelProfile, getTTImageModelCapabilities, isBanana3ImageModel, isMinimaxH3ImageModel, isSeedream55ImageModel, isTT26ImageModel, listLingwuImageModelProfiles } from '../../lingwu_image_model_profiles.js';
 import { isSupportedH3VideoModel } from '../../video_param_mapper.js';
 import { composeLoraProfilePrompt, composeRegisteredWorkflowPrompt } from '../../comfyui/lora_prompt_policy.js';
@@ -292,6 +296,7 @@ function parseTSV(text: string): string[][] {
 }
 
 type InternalMediaClipboardPayload = {
+  groupItems?: any[];
   plainText: string;
   item: any;
   copiedAt: number;
@@ -304,7 +309,7 @@ const clonePersistableMediaItem = (input: any) => {
   const source = typeof input === 'string' ? { url: input } : (input || {});
   const normalizedUrl = normalizeLocalPathForStorage(source.url || source.path || '');
   // A single-media copy drops only image crop; cell copy/cut uses rawRows unchanged.
-  const { cropData, ...clean } = stripPreviewOnlyProps({ ...source, url: normalizedUrl });
+  const { cropData, layer, ...clean } = stripPreviewOnlyProps({ ...source, url: normalizedUrl });
   try {
     return JSON.parse(JSON.stringify(clean));
   } catch {
@@ -312,12 +317,13 @@ const clonePersistableMediaItem = (input: any) => {
   }
 };
 
-const copyMediaToClipboardMagic = async (input: any) => {
+const copyMediaToClipboardMagic = async (input: any, groupItems?: any[]) => {
   const item = clonePersistableMediaItem(input);
   const plainText = normalizeLocalPathForStorage(item?.url || '');
   if (!plainText) return;
 
   const payload: InternalMediaClipboardPayload = {
+    ...(groupItems ? { groupItems: structuredClone(groupItems.map(stripPreviewOnlyProps)) } : {}),
     plainText,
     item,
     copiedAt: Date.now()
@@ -386,10 +392,12 @@ const ZoomableImage = ({
   onClose,
   onUpdateItem,
   username,
+  layerItems, selectLayer, saveLayers, versionOutput,
   lang = 'zh',
   sourceViewMode,
   itemInstanceKey
 }: { 
+  versionOutput:()=>{filename:string,folderPath:string}|undefined, layerItems: any[], selectLayer:(i:number)=>void, saveLayers?:(v:any[],i:number)=>void,
   item: any, 
   onPrev: (e: React.MouseEvent) => void, 
   onNext: (e: React.MouseEvent) => void, 
@@ -400,7 +408,8 @@ const ZoomableImage = ({
   sourceViewMode?: 'table' | 'gallery',
   itemInstanceKey?: string | number
 }) => {
-  const src = item.mappedUrl;
+  const layers=useLayerPanel(layerItems,item,selectLayer,saveLayers,refreshLayerGroup,versionOutput);
+  const src=layers.image||item.mappedUrl;
   const mediaPath = String(src || '').toLowerCase();
   const isVideo = /\.(mp4|webm|mov|mkv)(\?|$)/.test(mediaPath) || mediaPath.startsWith('data:video');
   const isAudio = /\.(mp3|wav|flac|m4a|aac|ogg|opus)(\?|$)/.test(mediaPath) || mediaPath.startsWith('data:audio');
@@ -415,7 +424,8 @@ const ZoomableImage = ({
   // Defaults to true if launched from gallery (Review Mode), false if from table (Normal Default View).
   const [isRefMode, setIsRefMode] = useState(sourceViewMode === 'gallery');
 
-  const initialCrop = sourceViewMode === 'gallery' ? null : item.cropData;
+  const restoreInstanceCrop = sourceViewMode !== 'gallery' || item.layer?.order > 0;
+  const initialCrop = restoreInstanceCrop ? item.cropData : null;
   const [scale, setScale] = useState(initialCrop?.scale || 1);
   const [pos, setPos] = useState({ x: initialCrop?.x || 0, y: initialCrop?.y || 0 });
   const [isCropMode, setIsCropMode] = useState(!!initialCrop);
@@ -462,18 +472,28 @@ const ZoomableImage = ({
   const trimDataRef = useRef<MediaTrimData | null>(item.trimData || null);
   const [trimUiMode, setTrimUiMode] = useState<'manual' | 'preset'>(() => item.trimData?.mode === 'preset' ? 'preset' : 'manual');
 
+  const stageRef = useRef<HTMLDivElement>(null);
+  const [stageSize,setStageSize] = useState({width:window.innerWidth,height:window.innerHeight});
+  React.useLayoutEffect(()=>{
+    const stage=stageRef.current;
+    if(!stage||typeof ResizeObserver==='undefined')return;
+    const observer=new ResizeObserver(([{contentRect}])=>setStageSize({width:contentRect.width,height:contentRect.height}));
+    observer.observe(stage);
+    return ()=>observer.disconnect();
+  },[]);
+  const cropEdge=item.layer ? Math.max(1,Math.min(845,stageSize.width-layers.space-24,stageSize.height-206)) : 845;
   const restoreSavedCropView = React.useCallback((crop: any, image = imgRef.current) => {
     if (!crop || !image || image.clientWidth <= 0 || image.clientHeight <= 0) return;
     const ratio = crop.unit === 'ratio'
       ? (Number(crop.width) * image.naturalWidth) / (Number(crop.height) * image.naturalHeight)
       : Number(crop.ratio) || 1;
     if (Number.isFinite(ratio) && ratio > 0) setCropRatio(ratio);
-    const maskW = ratio <= 1 ? 845 * ratio : 845;
-    const maskH = ratio > 1 ? 845 / ratio : 845;
+    const maskW = ratio <= 1 ? cropEdge * ratio : cropEdge;
+    const maskH = ratio > 1 ? cropEdge / ratio : cropEdge;
     const restored = restoreCropViewport(crop, image.clientWidth, image.clientHeight, maskW, maskH);
     setScale(restored.scale);
     setPos({ x: restored.x, y: restored.y });
-  }, []);
+  }, [cropEdge]);
 
   useEffect(() => {
     setImageLoaded(false);
@@ -818,16 +838,20 @@ const ZoomableImage = ({
   useEffect(() => {
      const handleKeyDown = (e: KeyboardEvent) => {
          if (isTextEntryTarget(e.target) || isTextEntryTarget(document.activeElement)) return;
-         if (e.key === 'ArrowLeft') { e.preventDefault(); wrapNavPrev(e); }
+         if (layers.stepLayer && (e.key === 'ArrowUp' || e.key === 'ArrowDown') &&
+             !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !e.defaultPrevented) {
+             e.preventDefault();
+             layers.stepLayer(e.key === 'ArrowUp' ? -1 : 1);
+         } else if (e.key === 'ArrowLeft') { e.preventDefault(); wrapNavPrev(e); }
          else if (e.key === 'ArrowRight') { e.preventDefault(); wrapNavNext(e); }
          else if (e.key === 'Escape') { e.preventDefault(); onClose(); }
      };
      window.addEventListener('keydown', handleKeyDown);
      return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [wrapNavPrev, wrapNavNext, onClose]);
+  }, [wrapNavPrev, wrapNavNext, onClose, layers.stepLayer]);
 
   useEffect(() => {
-    if (imageLoaded && retainedViewStateRef.current && !item.cropData) {
+    if (imageLoaded && retainedViewStateRef.current && !item.cropData && !item.layer) {
        if (imgRef.current) {
           setScale(retainedViewStateRef.current.scale);
           setPos({
@@ -854,7 +878,7 @@ const ZoomableImage = ({
 
   useEffect(() => {
     setActiveAnnotationId(null);
-    if (sourceViewMode !== 'gallery' && item.cropData) {
+    if (restoreInstanceCrop && item.cropData) {
         restoreSavedCropView(item.cropData);
         if (item.cropData.ratio) setCropRatio(item.cropData.ratio);
         setIsCropMode(true);
@@ -862,20 +886,21 @@ const ZoomableImage = ({
     } else {
         setIsCropMode(false);
         setIsOutpaintMode(false);
-        if (sourceViewMode === 'gallery') {
+        if (sourceViewMode === 'gallery' || item.layer) {
+            retainedViewStateRef.current=null;
             setScale(1);
             setPos({ x: 0, y: 0 });
         }
     }
-  }, [item.url, item.mappedUrl, itemInstanceKey, sourceViewMode, restoreSavedCropView]);
+  }, [item.url, item.mappedUrl, itemInstanceKey, sourceViewMode, restoreInstanceCrop, restoreSavedCropView]);
 
   const applyOutpaintTopStrategy = (ratio: number) => {
     if (!imgRef.current) return;
     const img = imgRef.current;
     const unscaledW = (img.getBoundingClientRect().width || 1) / scale;
     const unscaledH = (img.getBoundingClientRect().height || 1) / scale;
-    const maskW = ratio <= 1 ? 845 * ratio : 845;
-    const maskH = ratio > 1 ? 845 / ratio : 845;
+    const maskW = ratio <= 1 ? cropEdge * ratio : cropEdge;
+    const maskH = ratio > 1 ? cropEdge / ratio : cropEdge;
 
     const minScale = Math.min(maskW / unscaledW, maskH / unscaledH);
     const scaledW = unscaledW * minScale;
@@ -914,8 +939,8 @@ const ZoomableImage = ({
         const img = imgRef.current;
         const unscaledW = (img.getBoundingClientRect().width || 1) / scale;
         const unscaledH = (img.getBoundingClientRect().height || 1) / scale;
-        const maskW = cropRatio <= 1 ? 845 * cropRatio : 845;
-        const maskH = cropRatio > 1 ? 845 / cropRatio : 845;
+        const maskW = cropRatio <= 1 ? cropEdge * cropRatio : cropEdge;
+        const maskH = cropRatio > 1 ? cropEdge / cropRatio : cropEdge;
         const minScale = Math.max(maskW / unscaledW, maskH / unscaledH);
         
         let newScale = scale;
@@ -1148,7 +1173,8 @@ const ZoomableImage = ({
        )}
       
       <div 
-        className="flex-1 relative flex items-center justify-center overflow-hidden zoom-scroll-area"
+        ref={stageRef} className="flex-1 relative flex items-center justify-center overflow-hidden zoom-scroll-area"
+        style={{containerType:'inline-size'}}
         onWheel={(e) => {
           const s = scale;
           let newScale = s;
@@ -1167,15 +1193,15 @@ const ZoomableImage = ({
           
           if (newScale !== s) {
             const rect = e.currentTarget.getBoundingClientRect();
-            const mouseX = e.clientX - rect.left - rect.width / 2;
+            const mouseX = e.clientX - rect.left - (rect.width - layers.space) / 2;
             const mouseY = e.clientY - rect.top - rect.height / 2;
             
             if (isCropMode && !isOutpaintMode && imgRef.current && imageLoaded) {
                 const imgRect = imgRef.current.getBoundingClientRect();
                 const unscaledW = imgRect.width / s;
                 const unscaledH = imgRect.height / s;
-                const maskW = cropRatio <= 1 ? 845 * cropRatio : 845;
-                const maskH = cropRatio > 1 ? 845 / cropRatio : 845;
+                const maskW = cropRatio <= 1 ? cropEdge * cropRatio : cropEdge;
+                const maskH = cropRatio > 1 ? cropEdge / cropRatio : cropEdge;
                 const minScale = Math.max(maskW / unscaledW, maskH / unscaledH);
                 if (newScale < minScale) {
                    newScale = minScale;
@@ -1192,8 +1218,8 @@ const ZoomableImage = ({
                   const unscaledH = imgRect.height / s;
                   const scaledW = unscaledW * newScale;
                   const scaledH = unscaledH * newScale;
-                  const maskW = cropRatio <= 1 ? 845 * cropRatio : 845;
-                  const maskH = cropRatio > 1 ? 845 / cropRatio : 845;
+                  const maskW = cropRatio <= 1 ? cropEdge * cropRatio : cropEdge;
+                  const maskH = cropRatio > 1 ? cropEdge / cropRatio : cropEdge;
                   
                   if (!isOutpaintMode) {
                       const maxPosX = Math.max(0, (scaledW - maskW) / 2);
@@ -1219,16 +1245,16 @@ const ZoomableImage = ({
         }}
       >
         {isCropMode && (
-         <div className="absolute inset-0 pointer-events-none flex items-center justify-center z-40 overflow-hidden">
+         <div style={{right:layers.space}} className="absolute inset-0 pointer-events-none flex items-center justify-center z-40 overflow-hidden">
             <div 
                className="border border-white border-dashed relative pointer-events-none" 
                style={{ 
-                  width: cropRatio <= 1 ? 845 * cropRatio : 845, 
-                  height: cropRatio > 1 ? 845 / cropRatio : 845, 
+                  width: cropRatio <= 1 ? cropEdge * cropRatio : cropEdge, 
+                  height: cropRatio > 1 ? cropEdge / cropRatio : cropEdge, 
                   boxShadow: '0 0 0 9999px rgba(0,0,0,0.6)' 
                }}
             >
-               <div className="absolute -top-12 left-1/2 -translate-x-1/2 flex justify-center gap-2 pointer-events-auto w-max text-sm">
+               <div style={item.layer?{maxWidth:Math.max(1,stageSize.width-layers.space-16),overflowX:'auto',justifyContent:'flex-start',whiteSpace:'nowrap'}:undefined} className="absolute -top-12 left-1/2 -translate-x-1/2 flex justify-center gap-2 pointer-events-auto w-max text-sm">
                   <button onClick={(e) => { e.stopPropagation(); handleCropRatioChange(1); }} className={`px-3 py-1 rounded bg-black/50 text-white/80 ${cropRatio === 1 ? 'border border-blue-500' : ''}`}>1:1</button>
                   <button onClick={(e) => { e.stopPropagation(); handleCropRatioChange(2/3); }} className={`px-3 py-1 rounded bg-black/50 text-white/80 ${Math.abs(cropRatio - 2/3) < 0.01 ? 'border border-blue-500' : ''}`}>2:3</button>
                   <button onClick={(e) => { e.stopPropagation(); handleCropRatioChange(3/2); }} className={`px-3 py-1 rounded bg-black/50 text-white/80 ${Math.abs(cropRatio - 3/2) < 0.01 ? 'border border-blue-500' : ''}`}>3:2</button>
@@ -1256,8 +1282,8 @@ const ZoomableImage = ({
                      const naturalH = imgRef.current?.naturalHeight || 1;
                      const unscaledW = (rect?.width || 1) / scale;
                      const unscaledH = (rect?.height || 1) / scale;
-                     const maskW = cropRatio <= 1 ? 845 * cropRatio : 845;
-                     const maskH = cropRatio > 1 ? 845 / cropRatio : 845;
+                     const maskW = cropRatio <= 1 ? cropEdge * cropRatio : cropEdge;
+                     const maskH = cropRatio > 1 ? cropEdge / cropRatio : cropEdge;
                      onUpdateItem?.({ ...item, cropData: { 
                         scale, x: pos.x, y: pos.y, ratio: cropRatio, 
                         imgW: unscaledW, imgH: unscaledH, 
@@ -1269,7 +1295,9 @@ const ZoomableImage = ({
             </div>
          </div>
         )}
+        {layers.panel}
         <div className="absolute top-4 right-4 flex items-center gap-4 z-50">
+         {layers.button}
          {annotations.length > 0 && (
            <div className="relative group/clear-ann">
              <button title="Clear Reviews" className="text-white/70 hover:text-white p-2 bg-black/50 rounded-full transition-colors flex items-center justify-center">
@@ -1354,7 +1382,7 @@ const ZoomableImage = ({
 
       <div 
         className="relative flex items-center justify-center cursor-move"
-        style={{ transform: `translate(${pos.x}px, ${pos.y}px) scale(${scale})`, transition: isDragging || draggedAnnId ? 'none' : 'transform 0.1s' }}
+        style={{ transform: `translate(${pos.x-layers.space/2}px, ${pos.y}px) scale(${scale})`, transition: isDragging || draggedAnnId ? 'none' : 'transform 0.1s' }}
         onMouseDown={e => { 
            if ((e.target as HTMLElement).closest('.annotation-popup') || (e.target as HTMLElement).closest('.annotation-marker')) return;
            setIsDragging(true);
@@ -1378,8 +1406,8 @@ const ZoomableImage = ({
                  const unscaledH = rect.height / scale;
                  const scaledW = unscaledW * scale;
                  const scaledH = unscaledH * scale;
-                 const maskW = cropRatio <= 1 ? 845 * cropRatio : 845;
-                 const maskH = cropRatio > 1 ? 845 / cropRatio : 845;
+                 const maskW = cropRatio <= 1 ? cropEdge * cropRatio : cropEdge;
+                 const maskH = cropRatio > 1 ? cropEdge / cropRatio : cropEdge;
                  
                  if (!isOutpaintMode) {
                      const maxPosX = Math.max(0, (scaledW - maskW) / 2);
@@ -1487,7 +1515,7 @@ const ZoomableImage = ({
            <img 
              ref={imgRef}
              src={src} 
-             className="max-w-[90vw] max-h-[90vh] object-contain pointer-events-auto" 
+             style={layers.space?{maxWidth:'calc(100cqw - '+layers.space+'px)'}:undefined} className="max-w-[90vw] max-h-[90vh] object-contain pointer-events-auto" 
              draggable={false} 
              onLoad={(event) => {
                setImageLoaded(true);
@@ -1617,7 +1645,7 @@ const ZoomableImage = ({
         })}
       </div>
 
-      <button onClick={wrapNavNext} className="absolute right-8 top-1/2 -translate-y-1/2 text-white/50 hover:text-white z-10 p-4">
+      <button onClick={wrapNavNext} style={layers.space?{right:layers.space}:undefined} className="absolute right-8 top-1/2 -translate-y-1/2 text-white/50 hover:text-white z-10 p-4">
          <ChevronRight className="w-12 h-12" />
       </button>
 
@@ -1953,9 +1981,21 @@ function getGlobalThumbnailObserver() {
   return globalThumbnailObserver;
 }
 
-export async function refreshVisibleGridThumbnails(root: HTMLElement) {
+async function refreshLayerGroup(list:any[]){
+  if(!confirm('按当前顺序和裁切重新合成全部图层？将覆盖 '+list[0].url+'，其他引用此文件的单元格也会更新。'))throw Error('已取消合成');
+  await runLayers('refresh',list);
+  for(const i of list){thumbnailCache.delete(i.url);fullImageBlobCache.delete(i.url)}
+  await refreshVisibleGridThumbnails(document.body,new Set(list.map(i=>i.url)));
+}
+window.addEventListener('layers-refreshed', (event:any)=>{
+  thumbnailCache.delete(event.detail);
+  fullImageBlobCache.delete(event.detail);
+  void refreshVisibleGridThumbnails(document.body,new Set([event.detail]));
+});
+
+export async function refreshVisibleGridThumbnails(root: HTMLElement, only?:Set<string>) {
   const elements = Array.from(root.querySelectorAll('[data-table-thumbnail]'))
-    .filter(element => isThumbnailVisible(element, root));
+    .filter(element => (!only||only.has(element.getAttribute('data-table-thumbnail')!)) && isThumbnailVisible(element, root));
   const thumbnailPaths = elements
     .filter(element => element.getAttribute('data-professional-file') !== 'true')
     .map(element => element.getAttribute('data-table-thumbnail')!)
@@ -2364,6 +2404,21 @@ const resolveFilenameAndFolder = (filenameTemplate: string, folderPathTpl: strin
    return { filename, folderPath, zipPath };
 };
 
+export function imageOutputConfig(field:Field, fields:Field[], record:any, sourceUrl?:string) {
+  const cfg = field.aiImageConfig || {};
+  if (!cfg.filenameTemplate && !cfg.folderPath && !cfg.isRetouchMode) return {filename:'',folderPath:''};
+  const {filename,folderPath} = resolveFilenameAndFolder(cfg.filenameTemplate || 'image', cfg.folderPath || '', fields, record);
+  if (!cfg.isRetouchMode) return {filename,folderPath};
+  const first = getFirstRetouchSourceItem({sourceImageTemplate:[field.prompt,cfg.sourceImageTemplate].join(' ')}, fields, record);
+  let file = String((typeof first==='string' ? first : first?.url) || sourceUrl || '').trim();
+  if (/^local-(img|video):\/\//.test(file)) file = decodeURIComponent(file.replace(/^local-(img|video):\/\//,''));
+  file = file.replace(/^file:\/\//,'').replace(/^\/([a-z]:)/i,'$1').replace(/\\/g,'/');
+  const split = file.lastIndexOf('/');
+  if (split<0 || /^(blob:|data:|https?:)/i.test(file)) return {filename,folderPath};
+  const stem = file.slice(split+1).replace(/\.[^.]+$/,'');
+  return {filename:stem+'-gan',folderPath:cfg.saveToSourceFolder ? file.slice(0,split+1) : folderPath};
+}
+
 type ExportMediaType = 'all' | 'image' | 'video' | 'audio';
 type DetectedMediaType = Exclude<ExportMediaType, 'all'>;
 
@@ -2456,6 +2511,7 @@ const BatchDownloadPopup = ({
   globalAttachmentPropsMap: Map<string, AttachmentReviewProps>;
 }) => {
   // ratings index 0 is unrated, 1-5 is stars
+  const [layerScope,setLayerScope]=useState('cover');
   const [selectedRatings, setSelectedRatings] = useState<Record<number, boolean>>({ 0: false, 1: false, 2: false, 3: false, 4: false, 5: false });
   const [selectedMediaType, setSelectedMediaType] = useState<ExportMediaType>('all');
   const [isProcessing, setIsProcessing] = useState(false);
@@ -2463,8 +2519,9 @@ const BatchDownloadPopup = ({
 
   const getFilteredFiles = () => {
      const selectedArr = Array.from(selectedCells).map(s => { const [r, c] = s.split(','); return { r: parseInt(r), c: parseInt(c) }; });
-     const targetFiles: { url: string, filename: string, folderPath: string, zipPath?: string, mediaType: DetectedMediaType }[] = [];
-     const hasAnyFilter = Object.values(selectedRatings).some(v => v);
+     const units:any[]=[];
+     let hasLayers=false;
+     const ratings=Object.keys(selectedRatings).map(Number).filter(r=>selectedRatings[r]);
 
      selectedArr.forEach(({r, c}) => {
         const record = data.records[r];
@@ -2483,44 +2540,25 @@ const BatchDownloadPopup = ({
         const hasConfig = Object.keys(cfg).length > 0 || cfg.filenameTemplate || cfg.folderPath;
         const { filename: baseFilename, folderPath, zipPath } = resolveFilenameAndFolder(cfg.filenameTemplate || 'media', cfg.folderPath || '', data.fields, record);
 
-        let activeIndex = 0;
-        items.forEach((item) => {
-           const url = typeof item === 'string' ? item : item?.url;
-           if (!url) return;
-           const mediaType = detectExportMediaType(item, url);
-           if (selectedMediaType !== 'all' && mediaType !== selectedMediaType) return;
-
-           const globalReview = globalAttachmentPropsMap.get(
-             normalizeAttachmentKey(url)
-           );
-
-           const rtg = Number(
-             (typeof item === 'object' ? item?.rating : undefined) ??
-             globalReview?.rating ??
-             0
-           );
-
-           let itemName = '';
-           if (item && typeof item === 'object') {
-             itemName = item.name || '';
-           }
-
-           if (!hasAnyFilter || selectedRatings[rtg]) {
-               const url = typeof item === 'string' ? item : item.url;
-               if (url) {
-                  const extension = getExportExtension(item, url, mediaType);
-                  const generatedFilename = ensureExportFilename(baseFilename + (items.length > 1 ? `_${activeIndex + 1}` : ''), extension);
-                  const currentFilename = (!hasConfig && itemName) ? itemName : generatedFilename;
-                  targetFiles.push({ url, filename: currentFilename, folderPath, zipPath, mediaType });
-               }
-           }
-           activeIndex++;
-        });
+        const plans=exportUnits(items,layerScope,ratings,url=>globalAttachmentPropsMap.get(normalizeAttachmentKey(url))?.rating??0);
+        hasLayers ||= plans.some(p=>p.grouped);
+        let activeIndex=0;
+        for(const plan of plans){
+          const mediaType=detectExportMediaType(plan.item,plan.url);
+          if(selectedMediaType!=='all' && mediaType!==selectedMediaType)continue;
+          activeIndex++;
+          const ext=getExportExtension(plan.item,plan.url,mediaType);
+          const generated=ensureExportFilename(baseFilename+(plans.length>1?'_'+activeIndex:''),ext);
+          const name=!hasConfig&&plan.item?.name?plan.item.name:generated;
+          const coverName=cfg.filenameTemplate?generated:(plan.url.split(/[\\/]/).pop()||name);
+          const stem=coverName.replace(/\.png$/i,'').replace(/[<>:"/\\|?*]/g,'_');
+          units.push({...plan,stem,name,folder:zipPath});
+        }
      });
-     return targetFiles;
+     return {files:nameUnits(units),hasLayers};
   };
 
-  const files = useMemo(() => getFilteredFiles(), [selectedCells, data, visibleFields, selectedRatings, selectedMediaType, globalAttachmentPropsMap]);
+  const {files,hasLayers} = useMemo(getFilteredFiles,[selectedCells,data,visibleFields,selectedRatings,selectedMediaType,globalAttachmentPropsMap,layerScope]);
 
   const toggleRating = (r: number) => setSelectedRatings(prev => ({ ...prev, [r]: !prev[r] }));
 
@@ -2548,16 +2586,20 @@ const BatchDownloadPopup = ({
                     blob = await res.blob();
                 } else {
                     const res = await fetch(file.url);
+                if(!res.ok) throw Error('HTTP '+res.status);
                     blob = await res.blob();
                 }
             } else {
                 const res = await fetch(file.url);
+                if(!res.ok) throw Error('HTTP '+res.status);
                 blob = await res.blob();
             }
             const path = file.zipPath ? `${file.zipPath}/${file.filename}` : file.filename;
             zip.file(path, blob);
         } catch (e) {
-            console.error("Failed to fetch attachment for zip", file.url, e);
+            setIsProcessing(false);
+            alert((lang==='en'?'ZIP export failed: ':'打包失败，请检查文件：')+file.filename);
+            return;
         }
         setProgress({ current: i + 1, total: files.length });
     }
@@ -2587,22 +2629,28 @@ const BatchDownloadPopup = ({
     setIsProcessing(true);
     setProgress({ current: 0, total: files.length });
 
-    for (let i = 0; i < files.length; i++) {
-        const file = files[i];
-        const finalFolder = baseDir ? (file.zipPath ? `${baseDir}/${file.zipPath}` : baseDir) : (file.zipPath || '');
-        await triggerDownload(file.url, file.filename, finalFolder);
-        setProgress({ current: i + 1, total: files.length });
-    }
-    
-    setIsProcessing(false);
-    onClose();
+    try {
+      const planned=baseDir && w.electronAPI?.getLocalFileStatus
+        ? await avoidGroupCollisions(files,async (folder,name)=>(await w.electronAPI.getLocalFileStatus([baseDir,folder,name].filter(Boolean).join('/')))?.exists===true)
+        : files;
+      for (const [i,file] of planned.entries()) {
+        const folder=[baseDir,file.zipPath].filter(Boolean).join('/');
+        if(baseDir && w.electronAPI?.downloadFile){
+          await w.electronAPI.downloadFile({url:file.url,filename:file.filename,folderPath:folder});
+        } else await triggerDownload(file.url,file.filename,folder);
+        setProgress({current:i+1,total:planned.length});
+      }
+      onClose();
+    } catch(error:any) {
+      alert((lang==='en'?'Export interrupted: ':'导出中断，已保存的文件仍保留：')+error.message);
+    } finally {setIsProcessing(false)}
   };
 
   const isElectron = !!((window as any).electronAPI || (window as any).electron);
 
   return createPortal(
     <div className="fixed inset-0 z-[999999] flex items-center justify-center bg-black/50">
-      <div className="bg-white rounded-xl shadow-xl w-full max-w-md p-6 relative">
+      <div className="bg-white rounded-xl shadow-xl w-full max-w-md max-h-[92vh] overflow-y-auto p-6 relative">
         <h2 className="text-xl font-semibold mb-4">{lang === 'en' ? 'Batch Export Attachments' : '批量导出附件'}</h2>
         <button onClick={onClose} className="absolute top-4 right-4 text-gray-400 hover:text-gray-600"><X className="w-5 h-5"/></button>
 
@@ -2626,6 +2674,18 @@ const BatchDownloadPopup = ({
           </div>
         </div>
         
+        {hasLayers && (selectedMediaType==='all'||selectedMediaType==='image') && <fieldset className="mb-5" disabled={isProcessing}>
+          <legend className="text-sm font-medium text-gray-700 mb-2">{lang==='en'?'Layer scope':'图层范围'}</legend>
+          <div className="grid grid-cols-4 gap-1.5">
+            {exportScopes.map((scope,i)=><button key={scope} aria-pressed={scope===layerScope} onClick={()=>setLayerScope(scope)}
+              className={`rounded-md border py-2 text-xs transition-colors ${scope===layerScope?'border-blue-500 bg-blue-50 text-blue-700':'border-gray-200 text-gray-600 hover:bg-gray-50'}`}>
+              {(lang==='en'?['Cover','Group','Layers','Individual']:['仅成品','整组导出','仅源图层','全部独立筛选'])[i]}
+            </button>)}
+          </div>
+          <p className="mt-2 text-xs text-gray-500">{(lang==='en'
+            ? ['Filter finished images by rating.','Cover rating selects the entire group.','Filter source layers by their own ratings.','Filter each cover and source separately.']
+            : ['按成品星级筛选，不含源图层。','按成品星级选组，带上组内所有源图层。','按每层自己的星级筛选，不含合成成品。','成品和源图层分别按自己的星级筛选。'])[exportScopes.indexOf(layerScope)]}</p>
+        </fieldset>}
         <div className="mb-6">
           <label className="text-sm font-medium text-gray-700 block mb-2">{lang === 'en' ? 'Filter by Star Rating' : '按标星筛选附件'}</label>
           <div className="flex flex-wrap gap-2">
@@ -2712,7 +2772,7 @@ const collectMediaReferenceItems = (templates: string[], fields: Field[], record
 
   const output: MediaReferenceItem[] = [];
   orderedFields.forEach(field => {
-    const items = normalizeAttachmentItems(record[field.id]);
+    const items = works(normalizeAttachmentItems(record[field.id]));
     items.forEach(item => {
       const url = String(item?.url || '').trim();
       if (!url || isNetworkJobCellItem(item)) return;
@@ -2739,6 +2799,7 @@ const getBase64ImageParts = async (templateStr: string, fields: Field[], record:
     const marker = `{${f.name}}`;
     if (str.includes(marker)) {
       let val = record[f.id];
+      if(Array.isArray(val)) val=works(val);
       if (f.type === 'attachment' || f.type === 'aiImage') {
         const urls: string[] = [];
         const items: any[] = [];
@@ -3078,7 +3139,7 @@ const triggerDownload = async (url: string, filename: string, folderPath?: strin
 
 const gallerySettingsCache = new Map<string, any>();
 
-function ImageReviewView({ tableId = 'default', data, lang, onPreviewImage, gallerySettings, onGallerySettingsChange, groupConfig, foldedGroups, onFoldedGroupsChange }: { tableId?: string, data: any, lang: string, onPreviewImage: (url: string, items: any[]) => void, gallerySettings?: any, onGallerySettingsChange?: (s: any) => void, groupConfig?: any[], foldedGroups?: string[], onFoldedGroupsChange?: (g: string[]) => void }) {
+function ImageReviewView({ tableId = 'default', data, lang, onPreviewImage, gallerySettings, onGallerySettingsChange, groupConfig, foldedGroups, onFoldedGroupsChange }: { tableId?: string, data: any, lang: string, onPreviewImage: CellProps['onPreviewImage'], gallerySettings?: any, onGallerySettingsChange?: (s: any) => void, groupConfig?: any[], foldedGroups?: string[], onFoldedGroupsChange?: (g: string[]) => void }) {
     const reviewViewportRef = useRef<HTMLDivElement>(null);
     const refreshingRef = useRef(false);
     const mountedRef = useRef(true);
@@ -3164,16 +3225,17 @@ function ImageReviewView({ tableId = 'default', data, lang, onPreviewImage, gall
                     else if (typeof val === 'string' && val.trim() !== '') items = val.split(',').map((s: string) => ({ url: s.trim() }));
                     else if (typeof val === 'object' && !Array.isArray(val)) items = [val];
 
+                    // One card per file. Keep the complete group from a single cell for the viewer.
+                    const groups = layerSets(items);
                     items.forEach(item => {
-                        const url = typeof item === 'string' ? item : item.url;
+                        const url = typeof item === 'string' ? item : item?.url;
                         if (!url) return;
-                        if (!imagesMap.has(url)) {
-                            imagesMap.set(url, { url, item: typeof item === 'string' ? { url } : item, fieldId: f.id, record: rec });
-                        } else {
-                            const existing = imagesMap.get(url);
-                            if (typeof item !== 'string' && item.annotations && (!existing.item.annotations || existing.item.annotations.length < item.annotations.length)) {
-                                existing.item = item;
-                            }
+                        const group = groups.get(item?.layer?.group);
+                        if (group && group[0] !== item) return;
+                        const existing = imagesMap.get(url);
+                        if (!existing || (group && !existing.group) ||
+                            (!!group === !!existing.group && (item.annotations?.length || 0) > (existing.item.annotations?.length || 0))) {
+                            imagesMap.set(url, { url, group, item: typeof item === 'string' ? { url } : item, fieldId: f.id, record: rec });
                         }
                     });
                 }
@@ -3225,34 +3287,22 @@ function ImageReviewView({ tableId = 'default', data, lang, onPreviewImage, gall
                     void openReviewMedia(path);
                     return;
                 }
-                const fileItemsForPreview = displayImages.map(d => {
-                    const refCells: string[][] = [];
-                    refFieldIds.forEach(id => {
-                        const val = d.record[id];
-                        if (val) {
-                            let items: any[] = [];
-                            if (Array.isArray(val)) items = val;
-                            else if (typeof val === 'string' && val.trim() !== '') items = val.split(',').map((s: string) => ({ url: s.trim() }));
-                            else if (typeof val === 'object' && !Array.isArray(val)) items = [val];
-
-                            if (items.length > 0) {
-                                const urlsObj = items.map(it => {
-                                    const u = typeof it === 'string' ? it : it.url;
-                                    if (u) return fullImageBlobCache.get(u) || (u.startsWith('/') || u.match(/^[a-zA-Z]:[\\/]/) || u.startsWith('\\\\') ? `file://${u}` : u);
-                                    return '';
-                                }).filter(Boolean);
-                                if (urlsObj.length > 0) {
-                                     refCells.push(urlsObj as string[]);
-                                }
-                            }
-                        }
-                    });
-                    return { ...d.item, refCells };
-                });
-                onPreviewImage(path, fileItemsForPreview);
+                const fileItemsForPreview:any[] = [];
+                let selected = 0;
+                for (const entry of displayImages) {
+                    if (entry.url === path) selected = fileItemsForPreview.length;
+                    const reviewOrigin = { rowId: entry.record.id, fieldId: entry.fieldId };
+                    for (const member of entry.group || [entry.item]) {
+                        fileItemsForPreview.push({ ...member, reviewOrigin });
+                    }
+                }
+                onPreviewImage(path, fileItemsForPreview, undefined, undefined, selected);
             }}>
                 <div data-review-image={image ? path : undefined} className="group/review-image w-full h-[180px] shrink-0 relative border-b border-gray-100">
                     <ThumbnailImage path={path} alt={path} badgePosition="top-left" fileIconVariant="review" className="w-full h-full object-cover" />
+                    {img.group && <span className="absolute bottom-1 left-1 flex items-center gap-1 rounded bg-black/50 px-1.5 py-0.5 text-white text-xs pointer-events-none" title="图层组">
+                        <ReviewLayers size={13}/>{img.group.length-1} 层
+                    </span>}
                     {image && (
                         <button
                             type="button"
@@ -3513,6 +3563,7 @@ export function Grid({ tableId, locateCellRequest, onLocateCellResult, viewMode 
                  if (val) {
                      const items = normalizeAttachmentItems(val);
                      items.forEach(item => {
+                         if(item.layer) return;
                          const key = normalizeAttachmentKey(item.url);
                          if (key) {
                              const existing = map.get(key);
@@ -3684,7 +3735,7 @@ export function Grid({ tableId, locateCellRequest, onLocateCellResult, viewMode 
   };
   const [contextMenuState, setContextMenuState] = useState<{ x: number, y: number, recordId?: string } | null>(null);
   const [colContextMenuState, setColContextMenuState] = useState<{ x: number, y: number, fieldId?: string } | null>(null);
-  const [cellContextMenuState, setCellContextMenuState] = useState<{ x: number, y: number } | null>(null);
+  const [cellContextMenuState, setCellContextMenuState] = useState<{ x: number, y: number, layerId?: string } | null>(null);
   const [insertRowCount, setInsertRowCount] = useState(1);
   const [showColColorMenu, setShowColColorMenu] = useState(false);
   const [copiedFieldAttrStr, setCopiedFieldAttrStr] = useState<string | null>(() => localStorage.getItem('copiedFieldAttr'));
@@ -3699,9 +3750,9 @@ export function Grid({ tableId, locateCellRequest, onLocateCellResult, viewMode 
   const [draggedRowId, setDraggedRowId] = useState<string | null>(null);
   const [dragOverRowId, setDragOverRowId] = useState<string | null>(null);
 
-  const [previewImageState, setPreviewImageState] = useState<{ items: any[], currentIndex: number, sourceViewMode: 'table' | 'gallery', onUpdate?: (newItems: any[]) => void } | null>(null);
+  const [previewImageState, setPreviewImageState] = useState<{ items: any[], currentIndex: number, sourceRecordId?:string, sourceFieldId?:string, sourceViewMode: 'table' | 'gallery', onUpdate?: (newItems: any[]) => void } | null>(null);
 
-  const setPreviewImage = (path: string | null, allItems: any[] = [], onUpdate?: (newItems: any[]) => void, sourceRecordId?: string, preferredIndex?: number) => {
+  const setPreviewImage = (path: string | null, allItems: any[] = [], onUpdate?: (newItems: any[]) => void, sourceRecordId?: string, preferredIndex?: number, sourceFieldId?: string) => {
       if (!path) { setPreviewImageState(null); return; }
       if (allItems.length === 0) allItems = [{ url: path }];
       const sourceItems = allItems;
@@ -3730,7 +3781,7 @@ export function Grid({ tableId, locateCellRequest, onLocateCellResult, viewMode 
           const itemUrl = baseItem.url;
           const mappedUrl = fullImageBlobCache.get(itemUrl) || toLocalPreviewUrl(itemUrl);
           
-          let rec = currentRecord;
+          let rec = currentRecord || (sourceItem.reviewOrigin && sourceRecords.find((r:any)=>r.id===sourceItem.reviewOrigin.rowId));
           if (!rec) {
               for (const r of sourceRecords) {
                   let found = false;
@@ -3757,7 +3808,7 @@ export function Grid({ tableId, locateCellRequest, onLocateCellResult, viewMode 
               refFieldIds.forEach((id: string) => {
                    const val = rec[id];
                    if (val) {
-                       const items = normalizeAttachmentItems(val);
+                       const items = works(normalizeAttachmentItems(val));
                        if (items.length > 0) {
                            const urlsObj = items.map(it => {
                                const u = it.url;
@@ -3787,17 +3838,17 @@ export function Grid({ tableId, locateCellRequest, onLocateCellResult, viewMode 
       });
       const hasValidPreferredIndex = Number.isInteger(preferredIndex) && Number(preferredIndex) >= 0 && Number(preferredIndex) < parsedItems.length;
       const currentIndex = hasValidPreferredIndex ? Number(preferredIndex) : (matchedIndex >= 0 ? matchedIndex : 0);
-      setPreviewImageState({ items: parsedItems, currentIndex, sourceViewMode: viewMode, onUpdate });
+      setPreviewImageState({ items: parsedItems, currentIndex, sourceRecordId, sourceFieldId, sourceViewMode: viewMode, onUpdate });
   };
 
   const handlePreviewPrev = () => {
       if (!previewImageState) return;
-      setPreviewImageState(prev => prev ? { ...prev, currentIndex: (prev.currentIndex - 1 + prev.items.length) % prev.items.length } : null);
+      setPreviewImageState(prev => prev ? { ...prev, currentIndex: stepWork(prev.items,prev.currentIndex,-1) } : null);
   };
 
   const handlePreviewNext = () => {
       if (!previewImageState) return;
-      setPreviewImageState(prev => prev ? { ...prev, currentIndex: (prev.currentIndex + 1) % prev.items.length } : null);
+      setPreviewImageState(prev => prev ? { ...prev, currentIndex: stepWork(prev.items,prev.currentIndex,1) } : null);
   };
 
   const [extraSelectedCells, setExtraSelectedCells] = useState<{ r: number, c: number }[]>([]);
@@ -3856,7 +3907,9 @@ export function Grid({ tableId, locateCellRequest, onLocateCellResult, viewMode 
       const field = visibleFields[cell.c];
       if (!record || !field || !['attachment', 'aiImage'].includes(field.type)) continue;
       const items = normalizeSmartCropItems(record[field.id]);
+      const collapsed=new Set(works(items));
       items.forEach((item, index) => {
+        if(cells.length===1&&cellContextMenuState?.layerId ? item.layer?.id!==cellContextMenuState.layerId : !collapsed.has(item))return;
         const key = `${record.id}\u0000${field.id}\u0000${index}`;
         if (!seen.has(key) && isSmartCropImageItem(item)) {
           seen.add(key);
@@ -4030,7 +4083,7 @@ export function Grid({ tableId, locateCellRequest, onLocateCellResult, viewMode 
                     });
                     
                     if (storedPath && !alreadyExists) {
-                        newVals.push(storedPath);
+                        newVals.push(...jobItems(job,normalizeLocalPathForStorage));
                         onUpdateRecord(job.recordId, job.fieldId, newVals);
                     } else if (newVals.length !== existingVals.length) { // still need to save if we removed the networkJob marker
                         onUpdateRecord(job.recordId, job.fieldId, newVals);
@@ -4143,7 +4196,7 @@ export function Grid({ tableId, locateCellRequest, onLocateCellResult, viewMode 
       setCutBox(isCut ? { minR, maxR, minC, maxC, cutId: cutId!, cells: JSON.parse(JSON.stringify(sourceCells)) } : null);
     };
 
-    const handlePaste = (e: ClipboardEvent) => {
+    const handlePaste = async (e: ClipboardEvent) => {
       if (isNativeEditableTarget(e.target)) return;
       if (!selectionStart) return;
       
@@ -4170,6 +4223,7 @@ export function Grid({ tableId, locateCellRequest, onLocateCellResult, viewMode 
       // A thumbnail-level Copy keeps text/plain as the path for other software, but the table
       // restores review/audio-video metadata without image cropData. Cell copies retain everything.
       let singleMediaPasteItem: any | null = null;
+      let copiedGroup: any[] | undefined;
       const plainClipboardText = e.clipboardData?.getData('text/plain') || '';
       if (!isRaw && plainClipboardText) {
           const customMediaStr = e.clipboardData?.getData(INTERNAL_MEDIA_CLIPBOARD_TYPE)
@@ -4179,6 +4233,11 @@ export function Grid({ tableId, locateCellRequest, onLocateCellResult, viewMode 
                   const parsed = JSON.parse(customMediaStr);
                   if (parsed?.item && normalizeLocalPathForStorage(parsed.plainText) === normalizeLocalPathForStorage(plainClipboardText.trim())) {
                       singleMediaPasteItem = clonePersistableMediaItem(parsed.item);
+                      // Only an in-app copy can authorize creating a new cover on paste.
+                      if (parsed.copiedAt === internalMediaClipboardPayload?.copiedAt &&
+                          parsed.plainText === internalMediaClipboardPayload?.plainText) {
+                        copiedGroup = internalMediaClipboardPayload?.groupItems;
+                      }
                   }
               } catch {}
           }
@@ -4188,6 +4247,7 @@ export function Grid({ tableId, locateCellRequest, onLocateCellResult, viewMode 
               const rememberedPath = normalizeLocalPathForStorage(internalMediaClipboardPayload.plainText);
               if (clipboardPath && clipboardPath === rememberedPath) {
                   singleMediaPasteItem = clonePersistableMediaItem(internalMediaClipboardPayload.item);
+                  copiedGroup = internalMediaClipboardPayload.groupItems;
               }
           }
       }
@@ -4249,7 +4309,8 @@ export function Grid({ tableId, locateCellRequest, onLocateCellResult, viewMode 
       const batchUpdates = [];
 
       const pastedSources = new Set<string>();
-      for (const { rIdx, cIdx, val: rawVal, sourceR, sourceC } of pasteCells) {
+      for (const pasteCell of pasteCells) {
+          const { rIdx, cIdx, val: rawVal, sourceR, sourceC } = pasteCell;
           if (rawVal === undefined) continue;
           
           const record = allRecords[rIdx];
@@ -4261,7 +4322,7 @@ export function Grid({ tableId, locateCellRequest, onLocateCellResult, viewMode 
           
           if (field.type === 'attachment' || field.type === 'aiImage' || field.type === 'aiVideo') {
                 if (isRaw) {
-                   const items = Array.isArray(rawVal) ? rawVal : normalizeAttachmentItems(rawVal);
+                   const items = Array.isArray(rawVal) ? (!rawVal.some((v:any)=>v?.layer) || (cutBox && pastedCutId===cutBox.cutId) ? rawVal : cloneCellLayers(rawVal)) : normalizeAttachmentItems(rawVal);
                    val = items.flatMap(item => isNetworkJobCellItem(item) ? [item] : normalizeAttachmentItems([item]).map(media =>
                      hydrateReviewProps(media, globalAttachmentPropsMap)
                    ));
@@ -4274,12 +4335,15 @@ export function Grid({ tableId, locateCellRequest, onLocateCellResult, viewMode 
                         && normalizeLocalPathForStorage(singleMediaPasteItem.url) === normalizedPastedPath
                         && rows.length === 1
                         && (rows[0]?.length || 0) === 1;
+                      // New occurrence IDs prevent collisions when pasting twice in the same cell.
+                      const groupCopy = canUseSingleMediaPayload && copiedGroup && field.type !== 'aiVideo'
+                        ? cloneCellLayers(structuredClone(copiedGroup)) : undefined;
                       const pastedItems = canUseSingleMediaPayload
                         ? [hydrateReviewProps(clonePersistableMediaItem(singleMediaPasteItem), globalAttachmentPropsMap)]
                         : normalizeAttachmentItems(pathToAdd).map(item => 
                             hydrateReviewProps(item, globalAttachmentPropsMap)
                           );
-                      val = [...existingArr, ...pastedItems];
+                      val = [...existingArr, ...(groupCopy || pastedItems)];
                    } else {
                       val = pathToAdd;
                    }
@@ -4631,31 +4695,8 @@ export function Grid({ tableId, locateCellRequest, onLocateCellResult, viewMode 
                 images: providerImages.length > 0 ? providerImages : undefined
             };
             
-            let finalFilename = '';
-            let finalFolderPath = '';
-            if (cfg.filenameTemplate || cfg.folderPath || cfg.isRetouchMode) {
-                const { filename: defaultFilename, folderPath: defaultFolderPath } = resolveFilenameAndFolder(cfg.filenameTemplate || 'image', cfg.folderPath || '', data.fields, record);
-                finalFilename = defaultFilename;
-                finalFolderPath = defaultFolderPath;
-                
-                if (cfg.isRetouchMode && finalSourceUrls.length > 0) {
-                    const firstUrl = finalSourceUrls[0];
-                    let match = firstUrl.match(/^file:\/\/(.*)[\/\\]([^\/\\]+)$/);
-                    if (!match) match = firstUrl.match(/^(.*)[\/\\]([^\/\\]+)$/);
-                    if (!firstUrl.startsWith('data:') && !firstUrl.startsWith('blob:') && match) {
-                        if (cfg.saveToSourceFolder) {
-                            let p = match[1];
-                            if (p.startsWith('file://')) p = p.replace('file://', '');
-                            if (p.startsWith('local-img://')) p = decodeURIComponent(p.replace('local-img://', ''));
-                            if (p.startsWith('local-video://')) p = decodeURIComponent(p.replace('local-video://', ''));
-                            if (p.startsWith('/') && p.length > 2 && p[2] === ':') p = p.substring(1);
-                            finalFolderPath = p;
-                        }
-                        const originalNameBase = match[2].split('.').slice(0, -1).join('.') || match[2];
-                        finalFilename = `${originalNameBase}-gan`;
-                    }
-                }
-            }
+            const {filename: finalFilename, folderPath: finalFolderPath} =
+              imageOutputConfig(field, data.fields, record, finalSourceUrls[0]);
 
             const imageResize = resolveRetouchImageResize(
                 cfg,
@@ -5024,29 +5065,10 @@ export function Grid({ tableId, locateCellRequest, onLocateCellResult, viewMode 
            if (directUrlResults && directUrlResults.length > 0) {
               const cfg: any = field.type === 'aiVideo' ? (field.aiVideoConfig || {}) : (field.aiImageConfig || {});
               if (cfg.filenameTemplate || cfg.folderPath || cfg.isRetouchMode) {
-                 const { filename: defaultFilename, folderPath: defaultFolderPath } = resolveFilenameAndFolder(cfg.filenameTemplate || (field.type === 'aiVideo' ? 'video' : 'image'), cfg.folderPath || '', data.fields, record);
-                 
-                 let finalFilename = defaultFilename;
-                 let finalFolderPath = defaultFolderPath;
-                 
-                 if (cfg.isRetouchMode && field.type === 'aiImage' && finalSourceUrls.length > 0) {
-                     const firstUrl = finalSourceUrls[0];
-                     let match = firstUrl.match(/^file:\/\/(.*)[\/\\]([^\/\\]+)$/);
-                     if (!match) match = firstUrl.match(/^(.*)[\/\\]([^\/\\]+)$/);
-                     if (!firstUrl.startsWith('data:') && !firstUrl.startsWith('blob:') && match) {
-                         if (cfg.saveToSourceFolder) {
-                             let p = match[1];
-                             if (p.startsWith('file://')) p = p.replace('file://', '');
-                             if (p.startsWith('local-img://')) p = decodeURIComponent(p.replace('local-img://', ''));
-                             if (p.startsWith('local-video://')) p = decodeURIComponent(p.replace('local-video://', ''));
-                             if (p.startsWith('/') && p.length > 2 && p[2] === ':') p = p.substring(1); // handle file:///C:/...
-                             finalFolderPath = p;
-                         }
-                         const originalNameBase = match[2].split('.').slice(0, -1).join('.') || match[2];
-                         finalFilename = `${originalNameBase}-gan`;
-                     }
-                 }
-                 
+                 const {filename: finalFilename,folderPath: finalFolderPath} = field.type === 'aiImage'
+                   ? imageOutputConfig(field,data.fields,record,finalSourceUrls[0])
+                   : resolveFilenameAndFolder(cfg.filenameTemplate || 'video', cfg.folderPath || '', data.fields, record);
+
                  let targetW = 0;
                  let targetH = 0;
                  if (cfg.isRetouchMode && field.type === 'aiImage' && cfg.scaleToSource !== false) {
@@ -5060,7 +5082,7 @@ export function Grid({ tableId, locateCellRequest, onLocateCellResult, viewMode 
                         const f = match.f;
                         let val = record[f.id];
                         if (val) {
-                           const arr = Array.isArray(val) ? val : (typeof val==='string' ? val.split(',') : [val]);
+                           const arr = Array.isArray(val) ? works(val) : (typeof val==='string' ? val.split(',') : [val]);
                            const first = arr[0];
                            if (first && typeof first === 'object' && first.cropData) {
                                const cr = first.cropData;
@@ -5360,7 +5382,7 @@ export function Grid({ tableId, locateCellRequest, onLocateCellResult, viewMode 
         return mediaTemplates.some(template => template.includes(marker));
       });
       const mediaReferenceStates = referencedMediaFields.map(refField => {
-        const items = normalizeAttachmentItems(record[refField.id]).filter(item => !isNetworkJobCellItem(item));
+        const items = works(normalizeAttachmentItems(record[refField.id])).filter(item => !isNetworkJobCellItem(item));
         return { fieldId: refField.id, fieldName: refField.name, itemCount: items.length };
       });
       // Match the regular UI generation path: media references are optional.
@@ -5456,7 +5478,7 @@ export function Grid({ tableId, locateCellRequest, onLocateCellResult, viewMode 
         const cropRatio = cfg.isRetouchMode ? getRetouchCropAspectRatio(cfg, data.fields, record) : null;
         const ratio = cropRatio || (cfg.isRetouchMode && getFirstRetouchSourceItem(cfg, data.fields, record)
           ? '首张原始图片比例（生成时读取）' : configuredRatio);
-        const output = resolveFilenameAndFolder(cfg.filenameTemplate || 'image', cfg.folderPath || '', data.fields, record);
+        const output = imageOutputConfig(field, data.fields, record);
         const defaultGifControls = useDefaultGifControls(cfg);
         const rawImageControls = {
           mode: resolveTemplateString(cfg.mode || 'standard', data.fields, record),
@@ -6134,7 +6156,7 @@ export function Grid({ tableId, locateCellRequest, onLocateCellResult, viewMode 
                           setSelectionEnd({ r: index, c: colIdx });
                           setExtraSelectedCells([]);
                        }
-                       setCellContextMenuState({ x: e.clientX, y: e.clientY });
+                       setCellContextMenuState({ x: e.clientX, y: e.clientY, layerId:(e.target as HTMLElement).closest<HTMLElement>("[data-layer-id]")?.dataset.layerId });
                     }}
                     onActivateNextRow={() => {
                        if (index < data.records.length - 1) {
@@ -6192,6 +6214,19 @@ export function Grid({ tableId, locateCellRequest, onLocateCellResult, viewMode 
       {previewImageState && previewImageState.items.length > 0 && (
           <ZoomableImage 
              item={previewImageState.items[previewImageState.currentIndex]}
+             layerItems={previewImageState.items}
+             versionOutput={()=>{
+               const field=data.fields.find(f=>f.id===previewImageState.sourceFieldId);
+               const record=latestSmartCropRecordsRef.current.find(r=>r.id===previewImageState.sourceRecordId);
+               if(!field||!record)throw Error('当前行或列已变更，请重新打开预览');
+               return field.type==='aiImage'?imageOutputConfig(field,data.fields,record):undefined;
+             }}
+             selectLayer={i=>setPreviewImageState(prev=>prev?{...prev,currentIndex:i}:null)}
+             saveLayers={previewImageState.onUpdate ? (values,index)=>{
+               const clean=values.map(stripPreviewOnlyProps);
+               previewImageState.onUpdate?.(clean);
+               setPreviewImageState({...previewImageState,currentIndex:index,items:clean.map((v:any)=>({...v,mappedUrl:toLocalPreviewUrl(v.url),refCells:previewImageState.items[0]?.refCells}))});
+             }:undefined}
              onPrev={(e) => { e.stopPropagation(); handlePreviewPrev(); }}
              onNext={(e) => { e.stopPropagation(); handlePreviewNext(); }}
              onClose={() => setPreviewImageState(null)}
@@ -6207,7 +6242,24 @@ export function Grid({ tableId, locateCellRequest, onLocateCellResult, viewMode 
                    const cleanedItems = newItems.map(stripPreviewOnlyProps);
                    previewImageState.onUpdate(cleanedItems);
                 }
-                if (onUpdateGlobalAttachment) {
+                if (previewImageState.sourceViewMode==='gallery' && newItem.layer && newItem.reviewOrigin) {
+                   const {rowId,fieldId}=newItem.reviewOrigin;
+                   const values=latestSmartCropRecordsRef.current.find(r=>r.id===rowId)?.[fieldId];
+                   if (Array.isArray(values)) {
+                      const index=values.findIndex(v=>v?.layer?.group===newItem.layer.group && v.layer.id===newItem.layer.id && v.url===newItem.url);
+                      if(index>=0){
+                         const prev=previewImageState.items[previewImageState.currentIndex];
+                         const next=values.slice();
+                         const updated={...values[index]};
+                         for(const key of ['rating','annotations','status','cropData']){
+                            if(newItem[key]!==prev[key] && (key!=='cropData'||newItem.layer.order>0))updated[key]=newItem[key];
+                         }
+                         next[index]=updated;
+                         onUpdateRecord(rowId,fieldId,next);
+                      }
+                   }
+                }
+                if (!newItem.layer && onUpdateGlobalAttachment) {
                    const updatedProps = pickGlobalReviewProps(newItem);
                    if (newItem.url && Object.keys(updatedProps).length > 0) {
                        onUpdateGlobalAttachment(newItem.url, updatedProps);
@@ -9272,7 +9324,7 @@ interface CellProps {
   onActivate: () => void;
   onChange: (value: any) => void;
   onBlur: () => void;
-  onPreviewImage: (url: string, items?: any[], onUpdate?: (newItems: any[]) => void, sourceRecordId?: string, preferredIndex?: number) => void;
+  onPreviewImage: (url: string, items?: any[], onUpdate?: (newItems: any[]) => void, sourceRecordId?: string, preferredIndex?: number, sourceFieldId?: string) => void;
   allFields: Field[];
   modelSettings: any;
   heightClass: string;
@@ -9304,6 +9356,7 @@ function Cell({ tableId, record, field, isActive, forceEdit, isGeneratingCol, se
   const isElectron = !!((window as any).electronAPI || (window as any).electron);
   
   const [isEditingMode, setIsEditingMode] = useState(false);
+  const [expandedLayer,setExpandedLayer]=useState('');
 
   const [localText, setLocalText] = useState('');
   const [isLargeTextEditorOpen, setIsLargeTextEditorOpen] = useState(false);
@@ -9646,7 +9699,7 @@ function Cell({ tableId, record, field, isActive, forceEdit, isGeneratingCol, se
             value={value} 
             onChange={onChange} 
             onClose={() => setIsEditingMode(false)}
-            onPreview={(url, items, update, preferredIndex) => onPreviewImage(url, items, update, record.id, preferredIndex)}
+            onPreview={(url, items, update, preferredIndex) => onPreviewImage(url, items, update, record.id, preferredIndex, field.id)}
             globalAttachmentPropsMap={globalAttachmentPropsMap}
           />
         );
@@ -9662,7 +9715,7 @@ function Cell({ tableId, record, field, isActive, forceEdit, isGeneratingCol, se
              const base = typeof v === 'string' ? { url: v } : v;
              const { mappedUrl, ...cleanV } = base;
              const itemObj = cleanV.url ? cleanV : { url: cleanV.name || '', ...cleanV };
-             const globalProps = globalAttachmentPropsMap?.get(normalizeAttachmentKey(itemObj.url));
+             const globalProps = !itemObj.layer && globalAttachmentPropsMap?.get(normalizeAttachmentKey(itemObj.url));
              return globalProps ? { ...itemObj, ...globalProps } : itemObj;
           });
         } else if (typeof value === 'string' && value.trim() !== '') {
@@ -9675,11 +9728,12 @@ function Cell({ tableId, record, field, isActive, forceEdit, isGeneratingCol, se
           const base = typeof value === 'string' ? { url: value } : value;
           const { mappedUrl, ...cleanV } = base as any;
           const itemObj = cleanV.url ? cleanV : { url: cleanV.name || '', ...cleanV };
-          const globalProps = globalAttachmentPropsMap?.get(normalizeAttachmentKey(itemObj.url));
+          const globalProps = !itemObj.layer && globalAttachmentPropsMap?.get(normalizeAttachmentKey(itemObj.url));
           fileItems = [globalProps ? { ...itemObj, ...globalProps } : itemObj];
         }
         
         let imgSizeClass = 'h-[24px] w-[24px]';
+        const groups=layerSets(fileItems);
         let containerHeightClass = 'h-[26px]';
         if (heightClass === 'h-[40px]') { imgSizeClass = 'h-[28px] w-[28px]'; containerHeightClass = 'h-[30px]'; }
         else if (heightClass === 'h-[56px]') { imgSizeClass = 'h-[44px] w-[44px]'; containerHeightClass = 'h-[46px]'; }
@@ -9688,14 +9742,18 @@ function Cell({ tableId, record, field, isActive, forceEdit, isGeneratingCol, se
 
         return (
           <div 
-             className="px-1 h-full flex items-center cursor-pointer flex-wrap gap-1 py-1 relative"
+             className={cn("px-1 h-full flex items-center cursor-pointer flex-wrap gap-1 relative",groups.has(expandedLayer)?'py-0.5':'py-1')}
              onClick={(e) => { e.stopPropagation(); onActivate(); if (isActive) setIsEditingMode(true); }}
           >
              {fileItems.length === 0 ? (
                <div className="text-gray-300 w-full text-center">+</div>
              ) : (
-               <div className={`flex items-center gap-1 overflow-hidden w-full ${containerHeightClass}`}>
-                  {fileItems.map((item, i) => {
+               <div className={`flex items-center gap-1 overflow-x-auto w-full ${groups.has(expandedLayer) ? 'h-full [scrollbar-width:none]' : containerHeightClass}`}>
+                  {renderLayerStrip(fileItems,groups,expandedLayer,(item, i) => {
+                    const siblings=groups.get(item.layer?.group);
+                    const expanded=!!siblings&&expandedLayer===item.layer.group;
+                    if(siblings&&item.layer.order&&!expanded)return null;
+                    const size=Number(imgSizeClass.match(/\d+/)?.[0]);
                     if (item.type === 'networkJob') {
                        return (
                          <div key={i} className={`flex items-center justify-center shrink-0 border border-gray-200 bg-blue-50/50 rounded ${imgSizeClass}`} title={`Job ID: ${item.jobId}`}>
@@ -9710,7 +9768,8 @@ function Cell({ tableId, record, field, isActive, forceEdit, isGeneratingCol, se
                     const approvedCount = item.annotations?.filter((a: any) => a.status === 'approved').length || 0;
                     
                     return (
-                      <div key={i} className="relative group/img-item shrink-0">
+                      <div data-layer-id={expanded?item.layer?.id:undefined} key={item.layer?.id||i} className="relative group/img-item shrink-0">
+                        {siblings&&!item.layer.order&&<LayerBadge list={siblings} expanded={expanded} size={size} toggle={()=>setExpandedLayer(expanded?'':item.layer.group)} refresh={()=>refreshLayerGroup(siblings).catch(e=>alert(e.message))}/>} 
                         <ThumbnailImage 
                           path={path}
                           alt={path.split('/').pop()?.split('\\').pop() || 'image'} 
@@ -9720,7 +9779,7 @@ function Cell({ tableId, record, field, isActive, forceEdit, isGeneratingCol, se
                           onClick={(e) => { 
                             e.stopPropagation();
                             if (isProfessionalMedia(path, item.type) && !isInlinePreviewableProfessionalMedia(path, item.type)) void openMediaInConfiguredApp(path);
-                            else onPreviewImage(fullUrl, fileItems, (newItems) => onChange(newItems), record.id, i);
+                            else onPreviewImage(fullUrl, fileItems, (newItems) => onChange(newItems), record.id, i, field.id);
                           }}
                         />
                         {item.cropData && (
@@ -9746,7 +9805,7 @@ function Cell({ tableId, record, field, isActive, forceEdit, isGeneratingCol, se
                           </div>
                         )}
                         {item.rating > 0 && (
-                          <div className="absolute bottom-0 left-0 flex items-center gap-0.5 z-10 pointer-events-none bg-black/40 backdrop-blur-sm rounded-tr px-1 py-0.5">
+                          <div style={siblings && !item.layer.order && size<44 ? {paddingInline:0,gap:0,zoom:0.75}:undefined} className="absolute bottom-0 left-0 flex items-center gap-0.5 z-10 pointer-events-none bg-black/40 backdrop-blur-sm rounded-tr px-1 py-0.5">
                              <Star className="w-2.5 h-2.5 fill-yellow-400 text-yellow-400" />
                              <span className="text-[10px] text-white font-bold leading-none">{item.rating}</span>
                           </div>
@@ -9755,18 +9814,20 @@ function Cell({ tableId, record, field, isActive, forceEdit, isGeneratingCol, se
                           {isElectron && (
                              <button onClick={(e) => {
                                e.stopPropagation();
-                               void openMediaInConfiguredApp(path);
+                               if(siblings&&!expanded) siblings.slice(1).forEach((s:any)=>void openMediaInConfiguredApp(s.url));
+                               else void openMediaInConfiguredApp(path);
                              }} title={getMediaFileInfo(path, item.type).appKind === 'vector' ? 'Open in vector app' : 'Edit in Photoshop'}>
                                 <Palette className={cn('w-3.5 h-3.5 text-gray-500', getMediaFileInfo(path, item.type).appKind === 'vector' ? 'hover:text-orange-500' : 'hover:text-indigo-500')} />
                              </button>
                           )}
-                          <button onClick={(e) => { e.stopPropagation(); void copyMediaToClipboardMagic(item); }} title="Copy">
+                          <button onClick={(e) => { e.stopPropagation(); void copyMediaToClipboardMagic(item, expanded ? undefined : siblings); }} title={siblings ? (expanded ? '复制单张' : '复制整组') : 'Copy'}>
                              <Copy className="w-3.5 h-3.5 hover:text-blue-500" />
                           </button>
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
-                              const updated = fileItems.filter((_, idx) => idx !== i);
+                              if(siblings && !confirm('移除此图片并解除该组关联？其他图片会保留。'))return;
+                              const updated = fileItems.filter((_,idx)=>idx!==i).map(v=>siblings&&siblings.includes(v)?stripLayer(v):v);
                               onChange(updated.length > 0 ? updated : '');
                             }}
                             title="Delete"
@@ -9790,7 +9851,7 @@ function Cell({ tableId, record, field, isActive, forceEdit, isGeneratingCol, se
              const base = typeof v === 'string' ? { url: v } : v;
              const { mappedUrl, ...cleanV } = base;
              const itemObj = cleanV.url ? cleanV : { url: cleanV.name || '', ...cleanV };
-             const globalProps = globalAttachmentPropsMap?.get(normalizeAttachmentKey(itemObj.url));
+             const globalProps = !itemObj.layer && globalAttachmentPropsMap?.get(normalizeAttachmentKey(itemObj.url));
              return globalProps ? { ...itemObj, ...globalProps } : itemObj;
           });
         } else if (typeof value === 'string' && value.trim() !== '') {
@@ -9802,6 +9863,7 @@ function Cell({ tableId, record, field, isActive, forceEdit, isGeneratingCol, se
         }
         
         let imgSizeClass = 'h-[24px] w-[24px]';
+        const groups=layerSets(fileItems);
         let containerHeightClass = 'h-[26px]';
         if (heightClass === 'h-[40px]') { imgSizeClass = 'h-[28px] w-[28px]'; containerHeightClass = 'h-[30px]'; }
         else if (heightClass === 'h-[56px]') { imgSizeClass = 'h-[44px] w-[44px]'; containerHeightClass = 'h-[46px]'; }
@@ -9813,15 +9875,19 @@ function Cell({ tableId, record, field, isActive, forceEdit, isGeneratingCol, se
         const showFullGenerating = isGeneratingCol || (networkJobItems.length > 0 && completedMediaItems.length === 0);
 
         return (
-          <div className="px-1 py-1 h-full flex flex-col justify-center relative group/ai w-full overflow-hidden">
+          <div className={cn("px-1 h-full flex flex-col justify-center relative group/ai w-full overflow-hidden",groups.has(expandedLayer)?'py-0.5':'py-1')}>
              {showFullGenerating ? (
                <div className="flex items-center gap-1.5 text-blue-500 font-medium text-xs px-1">
                  <Sparkles className="w-3.5 h-3.5 animate-pulse" />
                  <span>Generating...</span>
                </div>
              ) : fileItems.length > 0 ? (
-               <div className={`flex items-center gap-1 overflow-hidden w-full ${containerHeightClass}`}>
-                  {fileItems.map((item, i) => {
+               <div className={`flex items-center gap-1 overflow-x-auto w-full ${groups.has(expandedLayer) ? 'h-full [scrollbar-width:none]' : containerHeightClass}`}>
+                  {renderLayerStrip(fileItems,groups,expandedLayer,(item, i) => {
+                    const siblings=groups.get(item.layer?.group);
+                    const expanded=!!siblings&&expandedLayer===item.layer.group;
+                    if(siblings&&item.layer.order&&!expanded)return null;
+                    const size=Number(imgSizeClass.match(/\d+/)?.[0]);
                     if (item.type === 'networkJob') {
                        return (
                          <div key={i} className={`flex items-center justify-center shrink-0 border border-gray-200 bg-blue-50/50 rounded ${imgSizeClass}`} title={`Job ID: ${item.jobId}`}>
@@ -9836,7 +9902,8 @@ function Cell({ tableId, record, field, isActive, forceEdit, isGeneratingCol, se
                     const approvedCount = item.annotations?.filter((a: any) => a.status === 'approved').length || 0;
 
                     return (
-                      <div key={i} className="relative group/img-item shrink-0">
+                      <div data-layer-id={expanded?item.layer?.id:undefined} key={item.layer?.id||i} className="relative group/img-item shrink-0">
+                        {siblings&&!item.layer.order&&<LayerBadge list={siblings} expanded={expanded} size={size} toggle={()=>setExpandedLayer(expanded?'':item.layer.group)} refresh={()=>refreshLayerGroup(siblings).catch(e=>alert(e.message))}/>} 
                         <ThumbnailImage 
                           path={path}
                           alt="ai-generated" 
@@ -9846,7 +9913,7 @@ function Cell({ tableId, record, field, isActive, forceEdit, isGeneratingCol, se
                           onClick={(e) => { 
                             e.stopPropagation();
                             if (isProfessionalMedia(path, item.type) && !isInlinePreviewableProfessionalMedia(path, item.type)) void openMediaInConfiguredApp(path);
-                            else onPreviewImage(fullUrl, fileItems, (newItems) => onChange(newItems), record.id, i);
+                            else onPreviewImage(fullUrl, fileItems, (newItems) => onChange(newItems), record.id, i, field.id);
                           }}
                         />
                         {item.cropData && (
@@ -9872,7 +9939,7 @@ function Cell({ tableId, record, field, isActive, forceEdit, isGeneratingCol, se
                           </div>
                         )}
                         {item.rating > 0 && (
-                          <div className="absolute bottom-0 left-0 flex items-center gap-0.5 z-10 pointer-events-none bg-black/40 backdrop-blur-sm rounded-tr px-1 py-0.5">
+                          <div style={siblings && !item.layer.order && size<44 ? {paddingInline:0,gap:0,zoom:0.75}:undefined} className="absolute bottom-0 left-0 flex items-center gap-0.5 z-10 pointer-events-none bg-black/40 backdrop-blur-sm rounded-tr px-1 py-0.5">
                              <Star className="w-2.5 h-2.5 fill-yellow-400 text-yellow-400" />
                              <span className="text-[10px] text-white font-bold leading-none">{item.rating}</span>
                           </div>
@@ -9881,18 +9948,20 @@ function Cell({ tableId, record, field, isActive, forceEdit, isGeneratingCol, se
                           {isElectron && (
                              <button onClick={(e) => {
                                e.stopPropagation();
-                               void openMediaInConfiguredApp(path);
+                               if(siblings&&!expanded) siblings.slice(1).forEach((s:any)=>void openMediaInConfiguredApp(s.url));
+                               else void openMediaInConfiguredApp(path);
                              }} title={getMediaFileInfo(path, item.type).appKind === 'vector' ? 'Open in vector app' : 'Edit in Photoshop'}>
                                 <Palette className={cn('w-3.5 h-3.5 text-gray-500', getMediaFileInfo(path, item.type).appKind === 'vector' ? 'hover:text-orange-500' : 'hover:text-indigo-500')} />
                              </button>
                           )}
-                          <button onClick={(e) => { e.stopPropagation(); void copyMediaToClipboardMagic(item); }} title="Copy">
+                          <button onClick={(e) => { e.stopPropagation(); void copyMediaToClipboardMagic(item, expanded ? undefined : siblings); }} title={siblings ? (expanded ? '复制单张' : '复制整组') : 'Copy'}>
                              <Copy className="w-3.5 h-3.5 hover:text-blue-500" />
                           </button>
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
-                              const updated = fileItems.filter((_, idx) => idx !== i);
+                              if(siblings && !confirm('移除此图片并解除该组关联？其他图片会保留。'))return;
+                              const updated = fileItems.filter((_,idx)=>idx!==i).map(v=>siblings&&siblings.includes(v)?stripLayer(v):v);
                               onChange(updated.length > 0 ? updated : '');
                             }}
                             title="Delete"
@@ -10544,7 +10613,7 @@ function AttachmentCellEditor({ value, onChange, onClose, onPreview, globalAttac
        const base = typeof v === 'string' ? { url: v } : v;
        const { mappedUrl, ...cleanV } = base;
        const itemObj = cleanV.url ? cleanV : { url: cleanV.name || '', ...cleanV };
-       const globalProps = globalAttachmentPropsMap?.get(normalizeAttachmentKey(itemObj.url));
+       const globalProps = !itemObj.layer && globalAttachmentPropsMap?.get(normalizeAttachmentKey(itemObj.url));
        return globalProps ? { ...itemObj, ...globalProps } : itemObj;
     });
   } else if (typeof value === 'string' && value.trim() !== '') {
@@ -10557,7 +10626,7 @@ function AttachmentCellEditor({ value, onChange, onClose, onPreview, globalAttac
     const base = typeof value === 'string' ? { url: value } : value;
     const { mappedUrl, ...cleanV } = base as any;
     const itemObj = cleanV.url ? cleanV : { url: cleanV.name || '', ...cleanV };
-    const globalProps = globalAttachmentPropsMap?.get(normalizeAttachmentKey(itemObj.url));
+    const globalProps = !itemObj.layer && globalAttachmentPropsMap?.get(normalizeAttachmentKey(itemObj.url));
     fileItems = [globalProps ? { ...itemObj, ...globalProps } : itemObj];
   }
 
@@ -10583,7 +10652,9 @@ function AttachmentCellEditor({ value, onChange, onClose, onPreview, globalAttac
   };
 
   const handleRemove = (index: number) => {
-    const updated = fileItems.filter((_, idx) => idx !== index);
+    const g=fileItems[index]?.layer?.group;
+    if(g&&!confirm('移除此图片并解除该图层组？其余文件保留。'))return;
+    const updated = fileItems.filter((_, idx) => idx !== index).map(v=>g&&v.layer?.group===g?stripLayer(v):v);
     onChange(updated.length > 0 ? updated : '');
   };
 
@@ -10637,6 +10708,21 @@ function AttachmentCellEditor({ value, onChange, onClose, onPreview, globalAttac
     >
       <div className="flex items-center justify-between mb-1">
         <label className="text-xs font-semibold text-gray-500">Attachments</label>
+        {fileItems.some(i=>!i.layer&&/\[0?1\]\.(png|svg)$/i.test(i.url))&&<button className="text-blue-600 text-xs" onClick={()=>{
+          const next=recoverNamedGroups(fileItems);
+          if(next.every((v:any,n:number)=>v===fileItems[n]))return alert('需同格成品 PNG 与从 [01] 连续编号的同名素材');
+          onChange(next);onClose();
+        }}>识别编号</button>}
+        {fileItems.filter(i=>!i.layer&&/\.(svg|png)$/i.test(i.url)).length>=2&&<button className="text-blue-600 text-xs" onClick={async()=>{
+          const sources=fileItems.filter(i=>!i.layer&&/\.(svg|png)$/i.test(i.url));
+          if(!confirm('按单元格顺序将 '+sources.length+' 个独立 PNG/SVG 从底到顶合成？成品另存到首图目录，原文件不变。'))return;
+          try{
+            const list=initGroup([{url:sources[0].url.replace(/\.[^.]+$/, '-合成.png')},...sources]);
+            list[0].url=await runLayers('new',list);
+            const next=fileItems.flatMap(i=>i===sources[0]?list:sources.includes(i)?[]:[i]);
+            onChange(next);onClose();
+          }catch(e:any){alert(e.message)}
+        }}>组合为图层</button>}
         <button onClick={onClose} className="p-1 hover:bg-gray-100 rounded text-gray-400">
            <X className="w-3.5 h-3.5" />
         </button>

@@ -1,3 +1,4 @@
+import {cloneCellLayers,initGroup, works, ungroupItem, layerSets, editGroup} from './layer_model.js';
 // AI Table Studio v2.6.7 Table Action API v0.1 - Phase 4.7
 // Pure ESM module: no React/Electron dependency. It receives a workspace snapshot,
 // validates an action, and returns the next snapshot. The renderer decides when to commit.
@@ -9,7 +10,7 @@ import {
   ACTION_DEFINITION_VERSION,
   IMPLEMENTED_ACTIONS as DEFINED_ACTIONS,
   PLANNED_ACTIONS as DEFINED_PLANNED_ACTIONS,
-  describeAction,
+  describeAction, actionPermissions, canTransact,
   getActionMetadata as getDefinedActionMetadata
 } from './action_definitions.js';
 
@@ -407,6 +408,15 @@ function detectMediaType(item, url = '') {
   return 'image';
 }
 
+function cropEvidence(crop) {
+  if(!crop)return {};
+  const {sourceBox:box,naturalW:w,naturalH:h}=crop;
+  const ratio=crop.unit==='ratio' ? clone(crop) : box && w>0 && h>0 ? {
+    unit:'ratio',x:box.left/w,y:box.top/h,width:(box.right-box.left)/w,height:(box.bottom-box.top)/h
+  } : null;
+  return {sourceBoxRatio:ratio,sourceBoxPx:box?clone(box):null};
+}
+
 function makeMediaInstance(tableId, rowId, field, item, index) {
   const clean = stripPreviewOnlyMediaProps(item) || {};
   const url = String(clean.url || clean.path || '').trim();
@@ -423,6 +433,7 @@ function makeMediaInstance(tableId, rowId, field, item, index) {
     path: url,
     name: clean.name || null,
     cropData: clean.cropData ? clone(clean.cropData) : null,
+    ...cropEvidence(clean.cropData),
     trimData: clean.trimData ? clone(clean.trimData) : null,
     item: clean
   };
@@ -493,8 +504,9 @@ function resolveEffectiveMediaContext(table, row, targetField, temporaryReferenc
   const counters = { image: 0, video: 0, audio: 0 };
   const output = [];
   for (const sourceMediaField of sourceFields) {
-    const items = normalizeMediaItems(row[sourceMediaField.id], sourceMediaField.type);
-    items.forEach((item, index) => {
+    const all = normalizeMediaItems(row[sourceMediaField.id], sourceMediaField.type);
+    works(all).forEach(item => {
+      const index=all.indexOf(item);
       const instance = makeMediaInstance(table.id, row.id, sourceMediaField, item, index);
       counters[instance.mediaType] += 1;
       const sequence = counters[instance.mediaType];
@@ -512,9 +524,14 @@ function resolveEffectiveMediaContext(table, row, targetField, temporaryReferenc
   };
 }
 
-function mediaValueFromItems(field, items) {
+function mediaValueFromItems(field, items, previous) {
   if (field.type === 'url') return items[0]?.url || '';
-  return items.map(item => stripPreviewOnlyMediaProps(item));
+  const value=items.map(item => stripPreviewOnlyMediaProps(item));
+  // Indices returned by media.get exclude pending jobs. Restore their slots on writeback.
+  if(Array.isArray(previous))previous.forEach((v,index)=>{
+    if(v?.type==='networkJob' && !v.url && !v.path)value.splice(index,0,v);
+  });
+  return value;
 }
 
 function mediaEffects(changedCells = 1) {
@@ -839,8 +856,18 @@ function mediaCellWithIndex(request, table) {
   return { ...cell, rowId, fieldId, index };
 }
 
+export function appendLayerVersion(table,target,version) {
+  const cell=getMediaCell(table,target.rowId,target.fieldId);
+  if(cell.error)throw Error(cell.error[1]);
+  const previous=cell.row[target.fieldId];
+  cell.row[target.fieldId]=Array.isArray(previous)?[...previous,...version]:[...cell.items,...version];
+}
+
 function writeMediaItems(workspace, table, tableIndex, rowId, field, items) {
-  const records = table.data.records.map(row => row.id === rowId ? { ...row, [field.id]: mediaValueFromItems(field, items) } : row);
+  const records = table.data.records.map(row => {
+    if(row.id!==rowId)return row;
+    return {...row,[field.id]:mediaValueFromItems(field,items,row[field.id])};
+  });
   return replaceTable(workspace, tableIndex, { ...table, data: { ...table.data, records } });
 }
 
@@ -871,7 +898,7 @@ function applyAction(request, workspace) {
         actionDefinitionVersion: ACTION_DEFINITION_VERSION,
         detail,
         implementedActions: IMPLEMENTED_ACTIONS.map(name => detail === 'full' ? ({
-          name, ...ACTION_META[name], summary: describeAction(name)?.summary || '', schemaAvailable: true
+          name, ...ACTION_META[name], ...(name==='media.layer_duplicate'?{modes:describeAction(name).modes}:{}), supportsTransaction:canTransact(name), summary: describeAction(name)?.summary || '', schemaAvailable: true
         }) : ({ name })),
         actionGroups,
         plannedActions: PLANNED_ACTIONS,
@@ -938,8 +965,7 @@ function applyAction(request, workspace) {
       if (!isObject(item) || !IMPLEMENTED_ACTIONS.includes(item.action) || !isObject(item.params)) {
         return { response: failure(request, 'TRANSACTION_FAILED', `Invalid transaction step at index ${index}`, { stepIndex: index }) };
       }
-      const meta = ACTION_META[item.action];
-      if (!meta?.write || meta.runtime || item.action.startsWith('transaction.') || item.action.startsWith('undo.') || item.action.startsWith('redo.')) {
+      if (!canTransact(item.action,item.params)) {
         return { response: failure(request, 'TRANSACTION_FAILED', `Action cannot run inside a data transaction: ${item.action}`, { stepIndex: index, action: item.action }) };
       }
       const childRequest = {
@@ -1500,7 +1526,7 @@ function applyAction(request, workspace) {
     const changed = new Map();
     for (let index = 0; index < targetCells.length; index += 1) {
       const cell = targetCells[index];
-      const result = writeCell(currentTable, cell.rowId, cell.fieldId, sourceValues[sourceValues.length === 1 ? 0 : index], 'replace');
+      const result = writeCell(currentTable, cell.rowId, cell.fieldId, cloneCellLayers(sourceValues[sourceValues.length === 1 ? 0 : index]), 'replace');
       if (result.error) return { response: failure(request, result.error[0], result.error[1], { rowId: cell.rowId, fieldId: cell.fieldId }) };
       currentTable = result.table;
       result.changedCells.forEach(item => changed.set(`${item.rowId}:${item.fieldId}`, item));
@@ -1511,10 +1537,71 @@ function applyAction(request, workspace) {
     })) };
   }
 
+  if (action.startsWith('media.layer_')) {
+    const p=request.params;
+    const cell=getMediaCell(table,p.rowId,p.fieldId);
+    if(cell.error)return {response:failure(request,...cell.error)};
+    const invalid=msg=>({response:failure(request,'INVALID_REQUEST',msg)});
+    if(!['attachment','aiImage'].includes(cell.field.type))return invalid('需要图片或附件列');
+    const groups=layerSets(cell.items);
+    if(action==='media.layer_get')return {response:success(request,{groups:[...groups.values()]})};
+    let items=cell.items.slice();
+    const list=groups.get(p.group);
+    if(action==='media.layer_group'){
+      const selected=p.indices.map(n=>items[n]);
+      if(selected.some((v,n)=>!v||v.layer||!(n?/\.(png|svg)$/i:/\.png$/i).test(v.url)))return invalid('首项须为独立 PNG 成品，其余为独立 PNG/SVG');
+      if(selected.slice(1).some(v=>v.url===selected[0].url))return invalid('成品不能是源图层');
+      initGroup(selected).forEach((v,n)=>items[p.indices[n]]=v);
+    }else{
+      if(!list)return invalid('无效图层组');
+      if(action==='media.layer_duplicate'){
+        const mode=p.mode??'linked';
+        const target=p.target??{rowId:p.rowId,fieldId:p.fieldId};
+        const dest=getMediaCell(table,target.rowId,target.fieldId);
+        if(dest.error)return {response:failure(request,...dest.error)};
+        if(!['attachment','aiImage'].includes(dest.field.type))return invalid('目标需要图片或附件列');
+        if(!['reference','linked','independent'].includes(mode))return invalid('未知复制方式');
+        const plan={
+          mode,target,startIndex:dest.items.length,requiredPermissions:actionPermissions(action,p),
+          newFiles:mode==='reference'?0:mode==='linked'?1:list.length,
+          sharedFiles:mode==='reference'?list.length:mode==='linked'?list.length-1:0,
+          overwrite:false,undoable:mode==='reference'
+        };
+        const effect=effects({rowsAffected:1,cellsAffected:1,mediaAffected:list.length});
+        if(mode==='reference'){
+          const copy=cloneCellLayers(list);
+          const nextTable=clone(table);
+          appendLayerVersion(nextTable,target,copy);
+          return {
+            nextWorkspace:replaceTable(workspace,tableIndex,nextTable),
+            response:success(request,{...plan,group:copy[0].layer.group,items:copy},effect)
+          };
+        }
+        return {response:success(request,{...plan,runtimeRequired:true,runtimeAction:action,params:clone(p),items:list,
+          outputDirectoryOf:dest.field.type==='aiImage'?null:list[0].url},effect)};
+      }
+      if(action==='media.layer_detach'){
+        if(!list.slice(1).some(i=>i.layer.id===p.id))return invalid('源图层不存在');
+        return {response:success(request,{runtimeRequired:true,runtimeAction:action,params:clone(p),items:list,outputDirectoryOf:list[0].url},mediaEffects())};
+      }
+      if(action==='media.layer_preview'||action==='media.layer_compose'){
+        const plan={group:p.group,output:list[0].url,items:list};
+        if(action==='media.layer_preview')return {response:success(request,plan)};
+        if(p.overwrite!==true)return invalid('需显式确认覆盖成品');
+        return {response:success(request,{...plan,runtimeRequired:true,runtimeAction:action},effects({mediaAffected:1}))};
+      }
+      const url=items[p.sourceIndex]?.url;
+      if(p.type==='replace'&&!/\.(png|svg)$/i.test(url||''))return invalid('需指定同格 PNG/SVG 索引');
+      try{items=editGroup(items,p.group,{...p,url})}catch(e){return invalid(e.message)}
+    }
+    return {nextWorkspace:writeMediaItems(workspace,table,tableIndex,p.rowId,cell.field,items),response:success(request,{items},effects({rowsAffected:1,cellsAffected:1,mediaAffected:items.length}))};
+  }
+
   if (['media.remove', 'media.reorder', 'media.set_crop', 'media.clear_crop', 'media.set_trim', 'media.clear_trim', 'media.set_rating'].includes(action)) {
     const located = mediaCellWithIndex(request, table);
     if (located.error) return { response: located.error };
     const items = located.items.map(item => clone(item));
+    if (items[located.index]?.layer && ['media.remove','media.reorder'].includes(action)) return {response:failure(request,'INVALID_REQUEST','请使用 media.layer_configure 调序或先解除分组')};
     if (action === 'media.remove') items.splice(located.index, 1);
     else if (action === 'media.reorder') {
       const toIndex = Number(request.params.toIndex);
@@ -1560,6 +1647,7 @@ function applyAction(request, workspace) {
     if (targetCell.error) return { response: failure(request, targetCell.error[0], targetCell.error[1], targetCell.error[2] || target) };
     if (located.rowId === String(target.rowId) && located.fieldId === String(target.fieldId)) return { response: failure(request, 'INVALID_REQUEST', 'Use media.reorder when source and target are the same cell') };
     const sourceItems = located.items.map(item => clone(item));
+    if(sourceItems[located.index]?.layer)return {response:failure(request,'INVALID_REQUEST','请先解除图层组再移动单层')};
     const [moved] = sourceItems.splice(located.index, 1);
     const targetItems = targetCell.items.map(item => clone(item));
     const toIndex = target.index === undefined ? targetItems.length : Number(target.index);
@@ -1787,7 +1875,7 @@ function applyAction(request, workspace) {
       incoming.push(item);
     }
     const nextItems = mode === 'replace' ? incoming : [...cell.items, ...incoming];
-    const nextValue = mediaValueFromItems(cell.field, nextItems);
+    const nextValue = mediaValueFromItems(cell.field, nextItems, cell.row[fieldId]);
     const writeResult = writeCell(table, rowId, fieldId, nextValue, 'replace');
     if (writeResult.error) return { response: failure(request, writeResult.error[0], writeResult.error[1], { rowId, fieldId }) };
     const nextTables = [...workspace.tables]; nextTables[tableIndex] = writeResult.table;
@@ -1829,9 +1917,15 @@ function applyAction(request, workspace) {
     }
     const mode = request.params.mode || 'append';
     if (!['append', 'replace'].includes(mode)) return { response: failure(request, 'INVALID_REQUEST', `Invalid media copy mode: ${mode}`) };
-    const copiedItem = stripPreviewOnlyMediaProps(sourceCell.items[sourceIndex]);
-    const nextItems = mode === 'replace' ? [clone(copiedItem)] : [...targetCell.items, clone(copiedItem)];
-    const nextValue = mediaValueFromItems(targetCell.field, nextItems);
+    const copiedItem = ungroupItem(stripPreviewOnlyMediaProps(sourceCell.items[sourceIndex]));
+    const indexed=target.index!==undefined;
+    if(indexed && mode!=='replace')return {response:failure(request,'INVALID_REQUEST','target.index 仅适用于 replace')};
+    if(indexed && (!Number.isInteger(target.index)||!targetCell.items[target.index]))return {response:failure(request,'MEDIA_NOT_FOUND','目标媒体索引越界',{target})};
+    if(indexed && targetCell.items[target.index].layer)return {response:failure(request,'INVALID_REQUEST','不能直接替换图层组成员，请用 media.layer_configure')};
+    const nextItems=mode==='replace'&&!indexed?[]:targetCell.items.slice();
+    const targetIndex=indexed?target.index:nextItems.length;
+    nextItems[targetIndex]=clone(copiedItem);
+    const nextValue = mediaValueFromItems(targetCell.field, nextItems, targetCell.row[targetFieldId]);
     const writeResult = writeCell(table, targetRowId, targetFieldId, nextValue, 'replace');
     if (writeResult.error) return { response: failure(request, writeResult.error[0], writeResult.error[1], { rowId: targetRowId, fieldId: targetFieldId }) };
     const nextTables = [...workspace.tables]; nextTables[tableIndex] = writeResult.table;
@@ -1840,10 +1934,11 @@ function applyAction(request, workspace) {
     return {
       nextWorkspace: { ...workspace, tables: nextTables },
       response: success(request, {
-        source: makeMediaInstance(table.id, sourceRowId, sourceCell.field, copiedItem, sourceIndex),
+        source: makeMediaInstance(table.id, sourceRowId, sourceCell.field, sourceCell.items[sourceIndex], sourceIndex),
         target: {
           rowId: targetRowId,
           fieldId: targetFieldId,
+          index: targetIndex,
           items: savedItems.map((item, index) => makeMediaInstance(table.id, targetRowId, targetCell.field, item, index))
         }
       }, mediaEffects(writeResult.changedCells.length))
@@ -2431,7 +2526,7 @@ export function executeTableActionRequest(rawRequest, rawSnapshot) {
 
   if (requiresConfirmation && !request.confirmed) {
     const response = failure(request, 'CONFIRMATION_REQUIRED', 'This action requires explicit confirmation before writing.', {
-        permission: ACTION_META[request.action]?.permission,
+        permission: actionPermissions(request.action,request.params)[0],
         effects: result.response.effects
       });
     response.workspaceRevision = workspace.workspaceRevision;

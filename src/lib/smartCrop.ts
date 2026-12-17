@@ -1,3 +1,4 @@
+import {works} from '../../agent_api/layer_model.js';
 import { isReviewImage, reviewLocalPath } from './reviewMedia';
 
 export type SmartCropPreset = {
@@ -1285,7 +1286,8 @@ export function resolveSmartCropTargets(
       addItem(rowId, fieldId, requestedIndex, items[requestedIndex]);
       return;
     }
-    items.forEach((item, index) => addItem(rowId, fieldId, index, item));
+    const candidates=new Set(works(items));
+    items.forEach((item,index)=>{if(candidates.has(item))addItem(rowId,fieldId,index,item)});
   };
 
   const requested = Array.isArray(params.targets) ? params.targets : [];
@@ -1423,6 +1425,7 @@ export function buildSmartCropCellUpdates(changes: SmartCropChange[], records: a
 
 function smartCropMediaIdentity(item: any) {
   const value = typeof item === 'string' ? { url: item } : (item || {});
+  if (value.layer?.id) return 'layer:' + value.layer.id + ':' + value.url;
   const stableId = value.id ?? value.mediaId ?? value.attachmentId;
   if (stableId !== undefined && stableId !== null && String(stableId).trim()) return `id:${String(stableId).trim()}`;
   const source = String(value.url || value.path || '').trim().replace(/\\/g, '/');

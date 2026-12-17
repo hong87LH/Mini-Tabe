@@ -1,3 +1,4 @@
+import { works } from '../../agent_api/layer_model.js';
 /** Local retouch aspect ratio policy. No provider-specific assumptions here. */
 /** @type {Array<[number, string]>} */
 const RATIOS = [
@@ -22,7 +23,7 @@ export function getFirstRetouchSourceItem(config, fields, record) {
   for (const field of ordered) {
     const value = record[field.id];
     const items = Array.isArray(value) ? value : typeof value === 'string' ? value.split(',') : [value];
-    const first = items.find(item => {
+    const first = works(items).find(item => {
       const url = typeof item === 'object' ? item?.url : item;
       return typeof url === 'string' && url.trim();
     });

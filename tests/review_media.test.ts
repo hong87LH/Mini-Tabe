@@ -140,6 +140,36 @@ function clipboardHarness(records: any[], fields: any[]) {
 }
 const plain = (value: any) => JSON.parse(JSON.stringify(value));
 
+test('thumbnail copy isolates one group, shares all files without writing and keeps expanded copies single', async () => {
+  const {initGroup,cloneCellLayers}=await import('../agent_api/layer_model.js');
+  const group=initGroup([{url:'C:/cover.png'},{url:'C:/base.png'},{url:'C:/logo.svg',rating:4,cropData:{x:3}}]);
+  const source=[...group,{url:'C:/unrelated.png'}];
+  const rows:any[]=[{id:'a',media:source},{id:'b',media:[{url:'C:/keep.png'}]}];
+  const h=clipboardHarness(rows,[{id:'media',type:'attachment'}]);
+  Object.assign(h.context,{cloneCellLayers,structuredClone,
+    runLayers:()=>assert.fail('thumbnail paste must not write a file')});
+  h.select(1);
+  const payload={item:{url:group[0].url},plainText:group[0].url,copiedAt:12,groupItems:group};
+  h.context.internalMediaClipboardPayload=payload;
+  h.payload.set('text/plain',payload.plainText);
+  h.payload.set(h.context.INTERNAL_MEDIA_CLIPBOARD_TYPE,JSON.stringify(payload));
+  await h.paste();
+  h.payload.delete(h.context.INTERNAL_MEDIA_CLIPBOARD_TYPE);
+  await h.paste();
+  const target=rows[1].media;
+  assert.deepEqual(plain(target.map((v:any)=>v.url)),['C:/keep.png','C:/cover.png','C:/base.png','C:/logo.svg','C:/cover.png','C:/base.png','C:/logo.svg']);
+  assert.equal(new Set([group[0],target[1],target[4]].map(v=>v.layer.group)).size,3);
+  assert.equal(new Set([...group,...target.slice(1)].map(v=>v.layer.id)).size,9);
+  assert.equal(target[3].cropData.x,3);
+  h.context.internalMediaClipboardPayload={item:{url:group[2].url},plainText:group[2].url};
+  h.payload.set('text/plain',group[2].url);
+  await h.paste();
+  assert.equal(rows[1].media.length,8);
+  assert.equal(rows[1].media[7].layer,undefined);
+  target[3].cropData.x=7;
+  assert.equal(group[2].cropData.x,3);
+});
+
 test('cut and copy preserve complete crop, trim, review, and job payloads', () => {
   const media = [{ url: 'F:/crop.png', cropData: { x: 4, y: 5, scale: 2, ratio: '1:1' }, rating: 5, annotations: [{ id: 'a' }] }, { url: 'F:/clip.mp4', trimData: { startMs: 200, endMs: 1500 } }, { type: 'networkJob', jobId: 'running' }];
   for (const cut of [false, true]) {
@@ -244,7 +274,8 @@ test('single-media copy payload excludes only cropData and keeps review/trim att
 });
 
 
-test('review column filtering precedes deduplication and retains the selected record', () => {
+test('review column filtering precedes deduplication and retains the selected record', async () => {
+  const {layerSets,initGroup}=await import('../agent_api/layer_model.js');
   const start = gridSource.indexOf('    const imagesMap = new Map();');
   const end = gridSource.indexOf('    const renderImageCard', start);
   assert.ok(start >= 0 && end > start);
@@ -256,7 +287,7 @@ test('review column filtering precedes deduplication and retains the selected re
     { id: 'repeat', A: [{ url: 'shared.png', rating: 5 }] }
   ] };
   const run = (columnFilter: string, ratingFilter = 'all') => {
-    const context: any = { data, columnFilter, ratingFilter, statusFilter: 'all' };
+    const context: any = { layerSets, data, columnFilter, ratingFilter, statusFilter: 'all' };
     vm.runInNewContext(compiled, context);
     return context.result;
   };
@@ -268,6 +299,11 @@ test('review column filtering precedes deduplication and retains the selected re
   assert.equal(run('B').length, 1);
   assert.equal(run('all').length, 2);
   assert.equal(run('missing').length, 0);
+  const group=initGroup(['shared.png','base.png','logo.svg'].map(url=>({url})));
+  data.records.push({id:'group',A:group});
+  assert.equal(run('all').length,2);
+  assert.equal(run('all')[0].group[2].url,'logo.svg');
+  assert.equal(run('B')[0].group,undefined);
 });
 
 
@@ -276,10 +312,11 @@ test('review preview opens full image while table preview restores saved crop', 
   const end = gridSource.indexOf('  }, [item.url', start);
   assert.ok(start > 0 && end > start);
   const cropData = { ratio: 1.5, scale: 3, x: 40, y: 20, isOutpaint: true };
-  for (const sourceViewMode of ['gallery', 'table']) {
+  const policy=gridSource.slice(gridSource.indexOf('const restoreInstanceCrop ='),gridSource.indexOf('const initialCrop ='));
+  for (const sourceViewMode of ['gallery', 'table']) for(const order of [undefined,0,2]) {
     const state: any = {};
-    vm.runInNewContext(gridSource.slice(start, end), {
-      item: { cropData }, sourceViewMode,
+    vm.runInNewContext(policy+gridSource.slice(start, end), {
+      item: { cropData,layer:order===undefined?undefined:{order} }, sourceViewMode, retainedViewStateRef:{current:null},
       setActiveAnnotationId: () => {},
       restoreSavedCropView: (crop: any) => { state.restored = crop; },
       setCropRatio: (v: any) => { state.ratio = v; },
@@ -288,7 +325,7 @@ test('review preview opens full image while table preview restores saved crop', 
       setScale: (v: any) => { state.scale = v; },
       setPos: (v: any) => { state.pos = v; }
     });
-    if (sourceViewMode === 'gallery') {
+    if (sourceViewMode === 'gallery' && order!==2) {
       assert.equal(state.crop, false);
       assert.equal(state.outpaint, false);
       assert.equal(state.scale, 1);

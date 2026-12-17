@@ -71,3 +71,5 @@ v2.6.1 默认优先读取：
 ## 许可证
 
 FFmpeg 是第三方开源项目。对外分发 FFmpeg 二进制文件时，请同时遵守所使用构建版本对应的许可证要求。
+
+精简分享包只保留 ffmpeg/README.md 和 ffmpeg/bin/README.txt。排除本机安装包的 doc、presets 和二进制文件。

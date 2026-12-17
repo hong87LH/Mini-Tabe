@@ -1,8 +1,44 @@
-# AI Table Studio v2.8.5 · Table Action API v0.1 · Phase 4.7
+# AI Table Studio v2.8.6 · Table Action API v0.1 · Phase 4.7
 
 这是从 v2.6.3 分出的 Agent API 探索分支。v2.6.5 / Phase 4.7 在既有协作、完整编辑和长任务能力之上，继续降低 Agent 的调用成本，并补齐“远端已经失联、UI 仍显示处理中”的 Job 专项清理能力。
 
-当前主工程产品版本为 **v2.8.5**，Action Definition 为 **1.10.1**，协议 v0.1 / phase4.7 保持不变。Action 数量与参数以本地 action_definitions.js 和运行时 `system.get_capabilities` 为准。保存工程并重启 Electron 后加载新主进程和 preload。最新版本说明见 [v2.8.5 升级报告](../readme/90_版本记录/v2.8.5_Banana_3图片模型.md)。
+当前主工程产品版本为 **v2.8.6**，Action Definition 为 **1.12.0**，协议 v0.1 / phase4.7 保持不变。Action 数量与参数以本地 action_definitions.js 和运行时 `system.get_capabilities` 为准。保存工程并重启 Electron 后加载新主进程和 preload。最新版本说明见 [v2.8.6 升级报告](../readme/90_版本记录/v2.8.6_图层工作流.md)。
+
+## 1.12.0 单图和整组复制
+
+单张使用 `media.copy_instance`，保留 Crop/Trim，副本不带 layer，源组不变。append 禁止传 target.index。replace 指定 target.index 只替换该独立附件，越界或命中组成员直接拒绝。**省略索引的 replace 会替换整格媒体。**
+
+整组使用 `media.layer_duplicate`，先通过 `media.layer_get` 读取完整 group。目标省略时在原格追加，跨格时指定同表的图片或附件列。三种模式都重建组和成员 ID。权限和事务按 `system.describe_action` 的 `modes[mode]` 判断，顶层信息对应默认模式。
+
+| mode | 行为 | 需要的权限 | 事务和撤销 |
+|---|---|---|---|
+| reference 普通整组复制 | 共享成品与源文件，只复制表格数据 | write:media | 支持 |
+| linked 关联复制（默认） | 新建成品，源文件共享 | write:media、filesystem:compose | 不支持 |
+| independent 独立复制 | 新建成品并复制全部 PNG/SVG 源文件 | write:media、filesystem:compose | 不支持 |
+
+```json
+{"version":"0.1","action":"media.layer_duplicate","dryRun":true,"params":{"tableId":"t","rowId":"r","fieldId":"f","group":"完整组ID","mode":"independent","target":{"rowId":"r2","fieldId":"g"}}}
+```
+
+有 write:media 即可预演。检查 newFiles、sharedFiles、missingPermissions 和目标列的 outputConfig。预演不检查磁盘可写性，最终重名编号以执行返回的 items 为准。执行移除 dryRun，顶层加 confirmed、expectedRevision 和唯一 idempotencyKey。智能图片列按目标行模板保存，普通附件列沿用原成品目录。写盘需要在「设置 → Agent 权限」授权目录，输入和输出均须位于授权目录中。外部编辑共享文件会影响全部引用。
+
+### 在公司电脑启用图层写盘
+
+1. 更新后完全退出并重新启动桌面程序。进入左侧栏「设置 → Agent 权限」。这项设置不会启动已停用的 Table Action API。
+2. 点击「一键授权图片目录」，合并当前智能图片列中重复和嵌套的固定目录。已列出的 NAS 路径可离线登记，实际操作时校验。也可展开「目录明细」逐项授权，或通过「其他目录 / NAS」选择已存在的本地目录、映射盘或 UNC 子目录。例如 \\ds1019plus\homes\设计专用\临时P图\{货号} 会建议授权到临时P图。只需要单款时，手动选择具体货号的文件夹即可。新列和新工程不会自动增加授权。
+3. 成品、所有源图层、额外 SVG 和输出目录可分属多个授权目录。授权涵盖子目录，适用于本机该应用用户的所有工程，不随工程迁移。点击后立即生效。可逐项撤销或点击「关闭全部授权」。系统账号仍需共享文件夹的实际访问权限。
+4. 通过 system.get_capabilities 查看 permissions、layerFileAccess.enabled 和 rootCount。composeRootConfigured 只表示有目录配置。先执行 dryRun，再提交写入。media.layer_compose 需要请求顶层 confirmed: true 和参数 overwrite: true。reference 模式共享成品，修改独立版本应选 linked 或 independent。
+
+兼容旧配置。未在界面保存过时，沿用 HONGS_TABLE_COMPOSE_ROOT 和原有授权。若显式设置了 HONGS_TABLE_ACTION_PERMISSIONS，它是完整权限清单，必须保留原有必要权限并包含 filesystem:compose 才允许开启。环境变量的修改需要重启。
+
+## 1.11.0 媒体操作与权限
+
+- HTTP 请求顶层使用 `version: "0.1"`。先读 `system.get_capabilities`，`data.permissions` 是当前会话权限，`composeRootConfigured` 只表示已配置绝对目录，不代表输入文件都已获准。不要把会话令牌贴到提示词或日志。传 `detail: "full"` 可读每项的 `supportsTransaction`。
+- `media.clear_crop` 省略 index 只清第 0 张。`media.get` 返回整格，按每一项的 index 定位。批量清除时逐个列明 index，先传给 `transaction.preview`，再用相同 actions 和 expectedRevision 调 `transaction.execute`，成功后共用一个撤销令牌。执行需要 write:data 和各步骤权限。智能识别用 `media.smart_crop_preview/apply` 自带的批量参数，不放进数据事务。
+- `media.set_crop` 使用归一化 x、y、width、height。读回查看 items 中的 cropData 和 sourceBoxRatio。没有像素框时 sourceBoxPx 为 null，不能当作全零。像素宽高比等于原图宽高比乘以 width / height。
+- 对已有组，先用 `media.layer_get` 取完整 group 和图层 id，用 `media.get` 找未分组附件的 index。对 `media.layer_configure` 传 `{"type":"add","sourceIndex":4}` 将同格该项纳入组，默认最上层，可加 order。传 `{"type":"remove","id":"完整图层ID"}` 让该层恢复为独立附件，保留源文件。两者都需另传 tableId、rowId、fieldId、group。现有图层 ID 保持不变。第 0 层为成品，源图层从 1 开始。
+- 以上操作只改表格。先检查 `media.layer_preview` 的输入和输出路径，覆盖共享成品会影响其他引用。写盘另需 filesystem:compose、授权根目录和显式确认。layer_duplicate 与 layer_detach 还需 write:media。表格撤销无法恢复被覆盖的文件。
+
 
 AI Video 的 `field.configure_ai` 保留原 `mode`，并新增 `h3Mode`（可写固定值或 `{字段名}`）供统一 `minimax-h3` 选择 `auto / shouweizhen / cankaosheng`。隐藏路由 `minimax-h3-api / minimax-h3-Ref-api` 可通过模型字段引用调用，不进入模型下拉候选。
 
@@ -214,7 +250,7 @@ Qwen v2.7.7 示例：默认图片工作流启用保真层时，使用 `field.con
 
 - `media.get` 返回真实媒体实例，并保留图片 `cropData` 与音视频 `trimData`。
 - `media.attach` 只负责附加新的本地路径 / URL，不允许外部 Agent 直接注入 `cropData / trimData`。
-- 已经编辑过的媒体通过 `media.copy_instance` 复制，完整保留当前实例元数据。
+- 已经编辑过的媒体通过 `media.copy_instance` 复制，保留 Crop/Trim，复制出的单图不带图层归属。
 - `media.list_by_row` 用于让 Agent 理解某一行有哪些图片 / 视频 / 音频。
 - `media.get_effective_context` 按现有智能字段模板解析当前行真正会使用的媒体，并返回 `<Picture n> / <Video n> / <Audio n>` 顺序。
 - 普通文本可以通过 `temporaryReferenceFieldId` 查询某个智能节点的临时媒体上下文，但不会写入 Field Config。

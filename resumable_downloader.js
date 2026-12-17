@@ -5,7 +5,7 @@ import { app } from 'electron';
 import { NetworkStageError } from './network_utils.js';
 import { imageFormatMeta, inspectMediaFile, normalizeRequestedImageFormat } from './media_output_inspector.js';
 
-const reservedDownloadPaths = new Set();
+import { desiredDownloadPath, reserveUniqueFilePath, releaseReservedPath } from './download_paths.js';
 const activeDownloadJobIds = new Set();
 const RETRYABLE_FILE_CODES = new Set(['EBUSY', 'EPERM', 'EACCES']);
 const RETRYABLE_NETWORK_CODES = new Set([
@@ -21,45 +21,6 @@ const RETRYABLE_NETWORK_CODES = new Set([
     'DOWNLOAD_INCOMPLETE',
     'RANGE_MISMATCH'
 ]);
-
-function reserveUniqueFilePath(originalPath) {
-    const isOccupied = candidate => (
-        fs.existsSync(candidate) ||
-        fs.existsSync(`${candidate}.part`) ||
-        reservedDownloadPaths.has(candidate)
-    );
-
-    if (!isOccupied(originalPath)) {
-        reservedDownloadPaths.add(originalPath);
-        return originalPath;
-    }
-
-    const ext = path.extname(originalPath);
-    let baseName = path.basename(originalPath, ext);
-    const directory = path.dirname(originalPath);
-    let counter = 1;
-
-    const suffixMatch = baseName.match(/-(\d+)$/);
-    if (suffixMatch) {
-        counter = Number(suffixMatch[1]) + 1;
-        baseName = baseName.slice(0, -suffixMatch[0].length);
-    }
-
-    let candidate = path.join(directory, `${baseName}-${counter}${ext}`);
-    while (isOccupied(candidate)) {
-        counter += 1;
-        candidate = path.join(directory, `${baseName}-${counter}${ext}`);
-    }
-
-    reservedDownloadPaths.add(candidate);
-    return candidate;
-}
-
-function releaseReservedPath(filePath) {
-    if (filePath) {
-        reservedDownloadPaths.delete(filePath);
-    }
-}
 
 function sleep(ms) {
     return new Promise(resolve => setTimeout(resolve, ms));
@@ -424,6 +385,12 @@ export class ResumableDownloader {
                     return;
                 }
 
+                if (job.resultUrls?.length > 1 && job.model === 'banana-3') {
+                    const { downloadLayers } = await import('./layer_composer.js');
+                    await downloadLayers(job, this.jobStore, this.getDownloadsDir(), (url, part) => this._performDownload(url, part));
+                    await this._notify(localJobId);
+                    return;
+                }
                 if (!job.resultUrl) {
                     throw new Error('No resultUrl for download');
                 }
@@ -432,9 +399,6 @@ export class ResumableDownloader {
                 let partPath = job.partPath;
 
                 if (!finalPath || !partPath) {
-                    let downloadDir = this.getDownloadsDir();
-                    let basename = '';
-
                     const resultUrl = new URL(job.resultUrl);
                     const urlPath = job.provider === 'comfyui'
                         ? resultUrl.searchParams.get('filename') || resultUrl.pathname
@@ -445,24 +409,7 @@ export class ResumableDownloader {
                     const ext = /^\.[a-z0-9]{1,8}$/.test(candidateExt)
                         ? candidateExt : (job.mediaType === 'video' ? '.mp4' : requestedMeta?.extension || '.jpg');
 
-                    if (job.downloadConfig) {
-                        if (job.downloadConfig.folderPath) {
-                            downloadDir = job.downloadConfig.folderPath;
-                        }
-                        if (job.downloadConfig.filename) {
-                            basename = `${job.downloadConfig.filename}${ext}`;
-                        }
-                    }
-
-                    if (!basename) {
-                        basename = `lingwu_${Date.now()}_${localJobId.substring(0, 8)}${ext}`;
-                    }
-
-                    if (!fs.existsSync(downloadDir)) {
-                        fs.mkdirSync(downloadDir, { recursive: true });
-                    }
-
-                    const desiredPath = path.join(downloadDir, basename);
+                    const desiredPath = desiredDownloadPath(job.downloadConfig, this.getDownloadsDir(), localJobId, ext);
                     finalPath = reserveUniqueFilePath(desiredPath);
                     partPath = `${finalPath}.part`;
                     await this.jobStore.patch(localJobId, {

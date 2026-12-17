@@ -9,6 +9,8 @@ coverage/
 
 # v2.6.1 external portable media library / generated reference cache
 # FFmpeg is an independent runtime library under ffmpeg/bin/, not source code.
+/ffmpeg/doc/
+/ffmpeg/presets/
 ffmpeg/**/*.exe
 ffmpeg/**/*.dll
 ffmpeg/**/*.zip

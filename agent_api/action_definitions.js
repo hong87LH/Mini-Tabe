@@ -1,11 +1,11 @@
-// AI Table Studio v2.8.5 / Table Action API Phase 4.7
+// AI Table Studio v2.8.6 / Table Action API Phase 4.7
 // Single source of truth for action metadata, parameter schemas, CLI help and
 // the generated HTTP JSON Schema artifact.
 
 export const TABLE_ACTION_API_VERSION = '0.1';
 export const TABLE_ACTION_API_PHASE = 'phase4.7';
-export const TABLE_ACTION_APP_VERSION = '2.8.5';
-export const ACTION_DEFINITION_VERSION = '1.10.1';
+export const TABLE_ACTION_APP_VERSION = '2.8.6';
+export const ACTION_DEFINITION_VERSION = '1.12.0';
 
 const id = { type: 'string', minLength: 1 };
 const text = { type: 'string' };
@@ -128,7 +128,7 @@ const writeMedia = (summary, paramsSchema, extra = {}) => define({ permission: '
 const destructive = (summary, paramsSchema, extra = {}) => define({ permission: 'destructive', write: true, alwaysConfirm: true, summary, paramsSchema, ...extra });
 
 export const ACTION_DEFINITIONS = {
-  'system.get_capabilities': read('列出当前 API、Runtime 与 Provider 能力', object({ detail: { type: 'string', enum: ['summary', 'full'] } })),
+  'system.get_capabilities': read('列出 API、Runtime 与 Provider 能力，HTTP 返回当前会话 permissions 和 composeRootConfigured', object({ detail: { type: 'string', enum: ['summary', 'full'] } })),
   'system.describe_action': read('返回单个 Action 的精确参数 Schema、权限和示例', object({ action: nonEmptyText }, ['action'])),
   'context.get_current': read('读取当前工程、活动表格、Cell 与选择区上下文', empty),
 
@@ -293,6 +293,22 @@ export const ACTION_DEFINITIONS = {
   'cell.link': writeData('把多个 Cell 加入同一个联动组', object({ tableId: id, cells: array(cell, 2, 2000), groupId: id }, ['tableId', 'cells']), { alwaysConfirm: true }),
   'cell.unlink': writeData('解除一组 Cell 的联动关系', object({ tableId: id, cells: array(cell, 1, 2000) }, ['tableId', 'cells']), { alwaysConfirm: true }),
 
+  'media.layer_get': read('列出当前格完整图层组，order=0 为成品，其余从底到顶',object(mediaLocatorProperties,mediaLocatorRequired)),
+  'media.layer_duplicate': define({
+    permission:'filesystem:compose',runtime:true,write:true,alwaysConfirm:true,
+    summary:'整组追加到同格或同表目标格。reference 普通引用复制，linked 关联复制（默认），independent 独立复制',
+    paramsSchema:object({...mediaLocatorProperties,group:id,target:cell,mode:{type:'string',enum:['reference','linked','independent']}},[...mediaLocatorRequired,'group']),
+    notes:['三种模式都生成新组和图层 ID，均需 write:media、confirmed。reference 共享全部文件，可入事务和撤销。',
+      'linked 另存成品并共享源文件，independent 另存成品和全部源文件。两者另需 filesystem:compose 和授权根目录，不能入事务或撤销。dryRun 只预演。']
+  }),
+  'media.layer_detach': define({permission:'filesystem:compose',runtime:true,write:true,alwaysConfirm:true,summary:'按图层 ID 生成独立文件并更新当前实例。需要 write:media',paramsSchema:object({...mediaLocatorProperties,group:id,id},[...mediaLocatorRequired,'group','id'])}),
+  'media.layer_group': writeMedia('按原数组索引分组，首项为已有合成 PNG，其余为有序源文件；不写磁盘',object({...mediaLocatorProperties,indices:{...array(nonNegativeInteger,2,65),uniqueItems:true}},[...mediaLocatorRequired,'indices']),{alwaysConfirm:true}),
+  'media.layer_configure': writeMedia('增减源图层、调序、替换或解组。只改表格，需另行合成',object({...mediaLocatorProperties,group:id,id,order:nonNegativeInteger,sourceIndex:nonNegativeInteger,type:{enum:['move','replace','ungroup','add','remove']}},[...mediaLocatorRequired,'group','type']),{
+    alwaysConfirm:true,
+    notes:['group 和 id 均使用 media.layer_get 返回的完整值。成品 order=0，不可移动。','add 使用同格未分组 PNG/SVG 的 sourceIndex（从 0 开始），可指定 order 1..N+1，默认加在最上层。','remove 按 id 将一层移出组并保留为独立附件，至少保留一个源图层。move 使用 id 和 order 1..N。replace 使用 id 和 sourceIndex。']
+  }),
+  'media.layer_preview': read('返回图层渲染计划及裁切范围，不写文件',object({...mediaLocatorProperties,group:id},[...mediaLocatorRequired,'group'])),
+  'media.layer_compose': define({permission:'filesystem:compose',runtime:true,write:true,alwaysConfirm:true,summary:'重新合成已授权目录内的作品；必须指定 overwrite=true，文件不支持表格撤销',paramsSchema:object({...mediaLocatorProperties,group:id,overwrite:{const:true}},[...mediaLocatorRequired,'group','overwrite'])}),
   'media.get': read('读取 Cell 中的持久媒体实例及 Crop/Trim', object({ ...mediaLocatorProperties }, mediaLocatorRequired)),
   'media.attach': writeMedia('附加新的本地媒体路径或 URL，不允许注入 Crop/Trim', object({
     tableId: id,
@@ -306,17 +322,17 @@ export const ACTION_DEFINITIONS = {
     }, ['type'], { anyOf: [{ required: ['path'] }, { required: ['url'] }] }), 1, 100),
     mode: { type: 'string', enum: ['append', 'replace'] }
   }, ['tableId', 'rowId', 'fieldId', 'items']), { confirm: confirmation.conditional }),
-  'media.copy_instance': writeMedia('复制已有媒体实例并完整保留 Crop/Trim', object({ tableId: id, source: mediaSource, target: mediaTarget, mode: { type: 'string', enum: ['append', 'replace'] } }, ['tableId', 'source', 'target']), { confirm: confirmation.conditional }),
+  'media.copy_instance': writeMedia('单图复制，保留 Crop/Trim，移除副本的图层归属', object({ tableId: id, source: mediaSource, target: mediaTarget, mode: { type: 'string', enum: ['append', 'replace'] } }, ['tableId', 'source', 'target']), { confirm: confirmation.conditional, notes:['append 仅追加，不传 target.index。replace 指定 target.index 只替换该独立项，省略则替换整格媒体。整组请用 media.layer_duplicate。'] }),
   'media.list_by_row': read('按字段列出一行中的媒体实例', object({ tableId: id, rowId: id, fieldIds: { type: 'array', items: id, uniqueItems: true }, includeEmpty: bool }, ['tableId', 'rowId'])),
   'media.get_effective_context': read('解析智能字段实际提交模型的有序媒体上下文', object({ tableId: id, rowId: id, fieldId: id, temporaryReferenceFieldId: id }, ['tableId', 'rowId', 'fieldId'])),
   'media.remove': writeMedia('从 Cell 删除一个媒体实例；不会删除硬盘文件', object({ ...mediaLocatorProperties }, mediaLocatorRequired), { alwaysConfirm: true }),
   'media.move': writeMedia('在两个 Cell 之间移动媒体实例；不会移动硬盘文件', object({ tableId: id, source: mediaSource, target: mediaTarget }, ['tableId', 'source', 'target']), { alwaysConfirm: true, notes: ['此 Action 只移动表内媒体实例，不执行文件系统搬迁。'] }),
   'media.reorder': writeMedia('调整同一 Cell 内媒体实例顺序', object({ ...mediaLocatorProperties, toIndex: nonNegativeInteger }, [...mediaLocatorRequired, 'toIndex']), { alwaysConfirm: true }),
-  'media.set_crop': writeMedia('设置图片媒体实例的比例裁剪矩形', object({
+  'media.set_crop': writeMedia('设置归一化裁切矩形，media.get 读 sourceBoxRatio。没有像素信息时 sourceBoxPx 为 null', object({
     ...mediaLocatorProperties,
     crop: object({ x: { type: 'number', minimum: 0, maximum: 1 }, y: { type: 'number', minimum: 0, maximum: 1 }, width: { type: 'number', exclusiveMinimum: 0, maximum: 1 }, height: { type: 'number', exclusiveMinimum: 0, maximum: 1 }, unit: { const: 'ratio' } }, ['x', 'y', 'width', 'height', 'unit'])
   }, [...mediaLocatorRequired, 'crop']), { alwaysConfirm: true }),
-  'media.clear_crop': writeMedia('清除图片媒体实例裁剪', object({ ...mediaLocatorProperties }, mediaLocatorRequired), { alwaysConfirm: true }),
+  'media.clear_crop': writeMedia('清除单张裁切，省略 index 只处理第 0 张。批量请将多条 clear_crop 放入 transaction.execute，共用一次撤销', object({ ...mediaLocatorProperties }, mediaLocatorRequired), { alwaysConfirm: true }),
   'media.set_trim': writeMedia('设置视频或音频媒体实例的 A-B 时间范围', object({ ...mediaLocatorProperties, startMs: { type: 'number', minimum: 0 }, endMs: { type: 'number', exclusiveMinimum: 0 }, durationMs: { type: 'number', exclusiveMinimum: 0 } }, [...mediaLocatorRequired, 'startMs', 'endMs']), { alwaysConfirm: true }),
   'media.clear_trim': writeMedia('清除视频或音频媒体实例的 A-B 时间范围', object({ ...mediaLocatorProperties }, mediaLocatorRequired), { alwaysConfirm: true }),
   'media.set_rating': writeMedia('设置媒体实例 0–5 星评分', object({ ...mediaLocatorProperties, rating: { type: 'number', minimum: 0, maximum: 5 } }, [...mediaLocatorRequired, 'rating']), { alwaysConfirm: true }),
@@ -380,7 +396,7 @@ export const ACTION_DEFINITIONS = {
   'workspace.get_dirty_state': read('读取 Workspace Revision、保存状态与文件绑定状态', empty, { runtime: true }),
   'workspace.save': define({ permission: 'workspace:save', write: true, runtime: true, alwaysConfirm: true, summary: '保存当前已绑定且已授权的工程文件', paramsSchema: empty }),
   'transaction.preview': read('预览原子数据事务的每一步和汇总 Effects', object({ actions: array(transactionStep, 1, 500) }, ['actions'])),
-  'transaction.execute': writeData('原子执行一组纯数据 Mutation', object({ actions: array(transactionStep, 1, 500) }, ['actions']), { alwaysConfirm: true }),
+  'transaction.execute': writeData('执行 1–500 步纯数据写入，共用一次撤销。支持 media.set_crop、clear_crop、layer_configure，不支持 smart_crop_apply 等运行时操作', object({ actions: array(transactionStep, 1, 500) }, ['actions']), { alwaysConfirm: true }),
   'undo.get_status': read('读取 API Undo/Redo 状态', empty, { runtime: true }),
   'undo.apply': writeData('执行 API Undo Token', object({ undoToken: id }, ['undoToken']), { runtime: true, alwaysConfirm: true }),
   'redo.apply': writeData('执行 API Redo Token', object({ undoToken: id }, ['undoToken']), { runtime: true, alwaysConfirm: true }),
@@ -391,8 +407,8 @@ export const ACTION_DEFINITIONS = {
   'batch.retry_failed': define({ permission: 'execute:generation', write: true, runtime: true, alwaysConfirm: true, summary: '恢复批次中可安全重试的失败任务', paramsSchema: object({ batchId: id }, ['batchId']) }),
   'batch.list_results': read('列出批次结果', object({ batchId: id, limit: { type: 'integer', minimum: 1, maximum: 500 } }, ['batchId']), { runtime: true }),
 
-  'export.preview': read('预览表格或附件导出计划，不写文件', object({ tableId: id, format: { type: 'string', enum: ['attachments', 'csv', 'json'] }, rowIds: { type: 'array', items: id, uniqueItems: true }, fieldIds: { type: 'array', items: id, uniqueItems: true } }), { runtime: true }),
-  'export.attachments': define({ permission: 'filesystem:export', write: true, runtime: true, alwaysConfirm: true, summary: '复制附件到指定文件夹', paramsSchema: object({ tableId: id, folderPath: nonEmptyText, rowIds: { type: 'array', items: id, uniqueItems: true }, fieldIds: { type: 'array', items: id, uniqueItems: true }, collisionPolicy: { type: 'string', enum: ['rename', 'skip', 'overwrite', 'error'] } }, ['folderPath']) }),
+  'export.preview': read('预览表格或附件导出计划，不写文件', object({ tableId: id, folderPath: nonEmptyText, format: { type: 'string', enum: ['attachments', 'csv', 'json'] }, rowIds: { type: 'array', items: id, uniqueItems: true }, layerScope: {type:'string',enum:['cover','group','sources','individual'],description:'仅成品（默认）、按成品评分整组、仅源图层、全部独立评分；普通附件照常筛选'}, ratings: {type:'array',items:{type:'integer',minimum:0,maximum:5},uniqueItems:true,description:'选中的星级，0 未评分，空数组不限'}, fieldIds: { type: 'array', items: id, uniqueItems: true } }), { runtime: true }),
+  'export.attachments': define({ permission: 'filesystem:export', write: true, runtime: true, alwaysConfirm: true, summary: '复制附件到指定文件夹', paramsSchema: object({ tableId: id, folderPath: nonEmptyText, rowIds: { type: 'array', items: id, uniqueItems: true }, layerScope: {type:'string',enum:['cover','group','sources','individual'],description:'仅成品（默认）、按成品评分整组、仅源图层、全部独立评分；普通附件照常筛选'}, ratings: {type:'array',items:{type:'integer',minimum:0,maximum:5},uniqueItems:true,description:'选中的星级，0 未评分，空数组不限'}, fieldIds: { type: 'array', items: id, uniqueItems: true }, collisionPolicy: { type: 'string', enum: ['rename', 'skip', 'overwrite', 'error'] } }, ['folderPath']) }),
   'export.csv': define({ permission: 'filesystem:export', write: true, runtime: true, alwaysConfirm: true, summary: '把表格导出为 CSV', paramsSchema: object({ tableId: id, folderPath: nonEmptyText, filename: nonEmptyText, rowIds: { type: 'array', items: id, uniqueItems: true }, fieldIds: { type: 'array', items: id, uniqueItems: true } }, ['folderPath']) }),
   'export.json': define({ permission: 'filesystem:export', write: true, runtime: true, alwaysConfirm: true, summary: '把表格导出为 JSON', paramsSchema: object({ tableId: id, folderPath: nonEmptyText, filename: nonEmptyText, rowIds: { type: 'array', items: id, uniqueItems: true }, fieldIds: { type: 'array', items: id, uniqueItems: true } }, ['folderPath']) })
 };
@@ -444,11 +460,25 @@ const EXAMPLE_PARAMS = {
   'system.describe_action': { action: 'field.configure_ai' },
   'field.configure_ai': { tableId: 'table_xxx', fieldId: 'field_ai_image', config: { model: 'qwen-image-2.1-local', loraProfiles: ['consistency'], folderPath: 'F:/output', resolution: '{分辨率}', ratio: '{比例}' } },
   'cell.batch_set': { tableId: 'table_xxx', writeMode: 'replace', updates: [{ rowId: 'row_xxx', fieldId: 'field_xxx', value: 'Example' }] },
+  'media.layer_configure': {tableId:'table_xxx',rowId:'row_xxx',fieldId:'field_media',group:'group_xxx',type:'add',sourceIndex:4},
   'media.move': { tableId: 'table_xxx', source: { rowId: 'row_source', fieldId: 'field_media', index: 0 }, target: { rowId: 'row_target', fieldId: 'field_media' } },
   'generation.run': { tableId: 'table_xxx', fieldId: 'field_ai_xxx', rowIds: ['row_xxx'], mode: 'missing_only', idempotencyKey: 'generation-001' },
   'job.cleanup_stale.preview': { tableId: 'table_xxx', staleAfterMinutes: 30 },
   'job.cleanup_stale': { tableId: 'table_xxx', staleAfterMinutes: 30 }
 };
+
+export function actionPermissions(action,params) {
+  if(action==='media.layer_duplicate' && params?.mode==='reference')return ['write:media'];
+  if(['media.layer_duplicate','media.layer_detach'].includes(action))return ['filesystem:compose','write:media'];
+  const permission=ACTION_DEFINITIONS[action]?.permission;
+  return permission?[permission]:[];
+}
+
+export function canTransact(action,params) {
+  if(action==='media.layer_duplicate')return params?.mode==='reference';
+  const def=ACTION_DEFINITIONS[action];
+  return !!def?.write && !def.runtime && !/^(transaction|undo|redo)\./.test(action);
+}
 
 export function describeAction(action) {
   const definition = ACTION_DEFINITIONS[action];
@@ -463,6 +493,10 @@ export function describeAction(action) {
     write: definition.write,
     runtime: !!definition.runtime,
     confirmation: definition.confirmation,
+    supportsTransaction: canTransact(action),
+    ...(action==='media.layer_duplicate'?{modes:Object.fromEntries(definition.paramsSchema.properties.mode.enum.map(mode=>[mode,{
+      requiredPermissions:actionPermissions(action,{mode}),supportsTransaction:canTransact(action,{mode}),writesFiles:mode!=='reference'
+    }]))}:{}),
     supportsDryRun: !!definition.write,
     supportsExpectedRevision: !!definition.write,
     supportsIdempotencyKey: !!definition.write,

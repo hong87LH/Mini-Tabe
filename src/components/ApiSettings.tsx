@@ -1,3 +1,4 @@
+import { LayerAccessSettings } from './LayerAccessSettings';
 import React, { useState, useRef, useEffect } from 'react';
 import { Plus, Trash2, ChevronDown, ChevronUp, Database, Server, Image as ImageIcon, Video, Download, Upload, ServerCrash, Cpu, Eye, EyeOff, BookOpen, RefreshCw, Github, Copy, Check } from 'lucide-react';
 
@@ -58,7 +59,7 @@ const hasModelOverlap = (firstProvider: any, secondProvider: any): boolean => {
   return parseProviderModels(secondProvider).some(model => firstModels.has(model));
 };
 
-export function ApiSettings({ modelSettings, setModelSettings, lang }: any) {
+export function ApiSettings({ tables, modelSettings, setModelSettings, lang }: any) {
   const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({});
   const [psPath, setPsPath] = useState(localStorage.getItem('bitable_ps_path') || '');
   const [vectorAppPath, setVectorAppPath] = useState(localStorage.getItem('bitable_vector_app_path') || '');
@@ -94,7 +95,7 @@ export function ApiSettings({ modelSettings, setModelSettings, lang }: any) {
   };
   const [storageData, setStorageData] = useState<any>(null);
   const [storageLoading, setStorageLoading] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<'api' | 'skills'>('api');
+  const [settingsTab, setSettingsTab] = useState<'api' | 'skills' | 'layers'>('api');
   const [skillState, setSkillState] = useState<any>({ skills: [], catalog: [], rootPath: '' });
   const [skillLoading, setSkillLoading] = useState(false);
   const [skillInstallUrl, setSkillInstallUrl] = useState('');
@@ -713,8 +714,17 @@ export function ApiSettings({ modelSettings, setModelSettings, lang }: any) {
         <BookOpen className="w-4 h-4" />
         Skills
       </button>
+      <button type="button" onClick={()=>setSettingsTab('layers')}
+        className={'px-4 py-2 text-sm font-medium border-b-2 '+(settingsTab==='layers'?'border-blue-600 text-blue-700':'border-transparent text-gray-500 hover:text-gray-800')}>
+        {lang==='en'?'Agent permissions':'Agent 权限'}
+      </button>
     </div>
   );
+
+  if(settingsTab==='layers')return <div className="space-y-5">
+    {renderSettingsTabs()}
+    <LayerAccessSettings tables={tables} en={lang==='en'}/>
+  </div>;
 
   if (settingsTab === 'skills') {
     const installedSkills = Array.isArray(skillState?.skills) ? skillState.skills : [];

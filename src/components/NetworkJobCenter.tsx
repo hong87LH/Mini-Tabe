@@ -109,7 +109,7 @@ export const NetworkJobCenter = ({
 }: { 
   onClose: () => void, 
   lang?: string, 
-  onBindToCell?: (tableId: string, recordId: string, fieldId: string, path: string) => void,
+  onBindToCell?: (tableId: string, recordId: string, fieldId: string, path: string, job: any) => void,
   currentOssBucket?: string,
   onLocateCell?: (payload: { tableId: string, recordId: string, fieldId: string }) => void
 }) => {
@@ -160,7 +160,7 @@ export const NetworkJobCenter = ({
     if (onBindToCell && job.localPath && job.recordId && job.fieldId && job.tableId) {
        const storedPath = normalizeLocalPathForStorage(job.localPath);
        if (!storedPath) return;
-       onBindToCell(job.tableId, job.recordId, job.fieldId, storedPath);
+       onBindToCell(job.tableId, job.recordId, job.fieldId, storedPath, job);
        setBoundJob(job.localJobId);
        setTimeout(() => setBoundJob(null), 2000);
     }

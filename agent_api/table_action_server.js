@@ -1,10 +1,11 @@
+import { createLayerAccess } from './layer_access.js';
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import Ajv from 'ajv';
 import { TABLE_ACTION_API_PHASE, TABLE_ACTION_API_VERSION, IMPLEMENTED_ACTIONS, getActionMetadata } from './table_action_api.js';
-import { buildActionRequestSchema } from './action_definitions.js';
+import { actionPermissions, buildActionRequestSchema } from './action_definitions.js';
 
 const API_VERSION = TABLE_ACTION_API_VERSION;
 const actionSchema = buildActionRequestSchema();
@@ -37,6 +38,18 @@ export function createTableActionServer({ app, BrowserWindow, ipcMain }) {
   const pending = new Map();
   let httpServer = null;
   let sessionFile = null;
+  const access=createLayerAccess(app.getPath('userData'));
+  let permissions=new Set();
+  let basePermissions=[];
+  function refreshPermissions(){
+    permissions=new Set(basePermissions);
+    if(access.state().enabled)permissions.add('filesystem:compose');
+    else permissions.delete('filesystem:compose');
+    if(sessionFile && fs.existsSync(sessionFile)){
+      const session=JSON.parse(fs.readFileSync(sessionFile,'utf8'));
+      if(session.pid===process.pid)fs.writeFileSync(sessionFile,JSON.stringify({...session,permissions:[...permissions]},null,2),'utf8');
+    }
+  }
   let auditLogFile = null;
   const eventClients = new Set();
   // Serialize localhost requests before they enter the renderer. This prevents
@@ -128,7 +141,8 @@ export function createTableActionServer({ app, BrowserWindow, ipcMain }) {
     const configuredToken = process.env.HONGS_TABLE_ACTION_TOKEN || argValue('table-action-token');
     const token = configuredToken || crypto.randomBytes(24).toString('hex');
     const configuredPermissions = String(process.env.HONGS_TABLE_ACTION_PERMISSIONS || '').split(',').map(value => value.trim()).filter(Boolean);
-    const permissions = configuredPermissions.length ? new Set(configuredPermissions) : new Set(ALL_PERMISSIONS);
+    basePermissions=configuredPermissions.length ? configuredPermissions : [...ALL_PERMISSIONS];
+    refreshPermissions();
     const actorId = String(process.env.HONGS_TABLE_ACTION_ACTOR_ID || `local-agent-${process.pid}`);
     const actorName = String(process.env.HONGS_TABLE_ACTION_ACTOR_NAME || 'Local Table Action Agent');
     const explicitExpiry = Date.parse(String(process.env.HONGS_TABLE_ACTION_TOKEN_EXPIRES_AT || ''));
@@ -187,15 +201,15 @@ export function createTableActionServer({ app, BrowserWindow, ipcMain }) {
         res.status(400).json({ ok: false, error: { code: 'INVALID_REQUEST', message: `Unknown action: ${actionName}`, retryable: false } });
         return;
       }
-      const requiredPermissions = new Set([meta.permission]);
+      const requiredPermissions = new Set(actionPermissions(actionName,req.body.params));
       if (actionName === 'transaction.execute') {
         for (const step of req.body.params?.actions || []) {
-          const childMeta = getActionMetadata(step?.action);
-          if (childMeta?.permission) requiredPermissions.add(childMeta.permission);
+          for(const permission of actionPermissions(step?.action,step?.params)) requiredPermissions.add(permission);
         }
       }
-      const missingPermissions = [...requiredPermissions].filter(permission => !permissions.has('*') && !permissions.has(permission));
-      if (missingPermissions.length) {
+      const missingPermissions = [...requiredPermissions].filter(permission => permission==='filesystem:compose' ? !access.state().enabled : !permissions.has('*') && !permissions.has(permission));
+      const planOnly = actionName==='media.layer_duplicate' && req.body.dryRun===true && permissions.has('write:media');
+      if (missingPermissions.length && !planOnly) {
         writeAudit({ actorId, action: actionName, requestId: req.body?.requestId || null, ok: false, code: 'PERMISSION_DENIED', requiredPermission: meta.permission });
         res.status(403).json({ ok: false, version: API_VERSION, action: actionName, requestId: req.body?.requestId || null, error: { code: 'PERMISSION_DENIED', message: `Token lacks required permission(s): ${missingPermissions.join(', ')}`, retryable: false, details: { requiredPermissions: [...requiredPermissions], missingPermissions } } });
         return;
@@ -204,6 +218,15 @@ export function createTableActionServer({ app, BrowserWindow, ipcMain }) {
       try {
         const timeoutMs = rendererActionTimeoutMs(actionName);
         const response = await enqueueDispatch(request, timeoutMs);
+        if(response?.ok && actionName==='media.layer_duplicate' && req.body.dryRun===true){
+          response.data.missingPermissions=missingPermissions;
+          response.data.composeRootConfigured=access.state().roots.length>0;
+        }
+        if(response?.ok && actionName==='system.get_capabilities'){
+          response.data.permissions=[...permissions];
+          response.data.composeRootConfigured=access.state().roots.length>0;
+          response.data.layerFileAccess={enabled:access.state().enabled,rootCount:access.state().roots.length};
+        }
         const status = response?.ok ? 200
           : ['CONFIRMATION_REQUIRED', 'STALE_WORKSPACE', 'WRITE_CONFLICT'].includes(response?.error?.code) ? 409
           : response?.error?.code === 'PERMISSION_DENIED' ? 403
@@ -297,5 +320,12 @@ export function createTableActionServer({ app, BrowserWindow, ipcMain }) {
     ipcMain.removeListener('table-action-api:response', responseHandler);
   }
 
-  return { startIfEnabled, stop, dispose, dispatchToRenderer, publishEvent };
+  return { startIfEnabled, stop, dispose, dispatchToRenderer, publishEvent,
+    layerAccess:()=>({...access.state(),running:!!httpServer}),
+    async setLayerAccess(value){
+      const skipped=await access.save(value);
+      refreshPermissions();
+      return {...access.state(),running:!!httpServer,skipped};
+    }
+  };
 }

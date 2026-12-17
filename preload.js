@@ -15,6 +15,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   downloadFile: (options) => ipcRenderer.invoke('download-file', options),
 
   // 抓取极速本地系统级缩略图
+  getLayerAccess: () => ipcRenderer.invoke('get-layer-access'),
+  setLayerAccess: value => ipcRenderer.invoke('set-layer-access', value),
+  layerCommand: request => ipcRenderer.invoke('layer-command', request),
   getThumbnail: (path, size, options) => ipcRenderer.invoke('get-thumbnail', path, size, options),
   getThumbnailLoadStats: () => ipcRenderer.invoke('thumbnail-load-stats'),
   getLocalFileStatus: (path) => ipcRenderer.invoke('get-local-file-status', path),

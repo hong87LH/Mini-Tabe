@@ -117,6 +117,7 @@ export const hydrateReviewProps = (
   reviewMap: Map<string, AttachmentReviewProps>
 ) => {
   const cleanItem = stripPreviewOnlyProps(item);
+  if (cleanItem.layer) return cleanItem;
   const key = normalizeAttachmentKey(cleanItem.url);
   const globalReview = reviewMap.get(key);
 

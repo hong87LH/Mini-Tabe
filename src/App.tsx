@@ -1,9 +1,12 @@
+import {appendLayerVersion} from '../agent_api/table_action_api.js';
+import {jobItems,versionItems} from '../agent_api/layer_model.js';
+import {exportUnits,nameUnits,avoidGroupCollisions} from '../agent_api/layer_export.js';
 import { normalizeAttachmentKey } from './lib/attachmentUtils';
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { NetworkJobCenter } from './components/NetworkJobCenter';
 import { initialGridData } from './initialData';
-import { Grid, refreshVisibleGridThumbnails } from './components/Grid';
+import { Grid, imageOutputConfig, refreshVisibleGridThumbnails } from './components/Grid';
 import { RefreshCw } from 'lucide-react';
 import { ApiSettings } from './components/ApiSettings';
 import { FieldType, Attachment, GridData } from './types';
@@ -1542,9 +1545,38 @@ export default function App() {
 
            const runtimeAction = response?.ok ? response?.data?.runtimeAction : null;
            const isDryRun = payload?.request?.dryRun === true;
+           if(runtimeAction==='media.layer_duplicate'){
+              const {params,target}=response.data;
+              const data=snapshot.tables.find((t:any)=>t.id===params.tableId)!.data;
+              const field=data.fields.find((f:any)=>f.id===target.fieldId)!;
+              const row=data.records.find((r:any)=>r.id===target.rowId);
+              if(field.type==='aiImage')response.data.outputConfig=imageOutputConfig(field,data.fields,row);
+           }
            if (response?.ok && runtimeAction && !isDryRun) {
               let runtimeData: any = null;
-              if (runtimeAction === 'context.get_current' || runtimeAction === 'row.query' || runtimeAction === 'generation.get_capabilities' || runtimeAction === 'generation.preview' || runtimeAction === 'generation.run' || runtimeAction === 'media.list_crop_presets' || runtimeAction === 'media.smart_crop_preview' || runtimeAction === 'media.smart_crop_apply') {
+              if(runtimeAction==='media.layer_duplicate'||runtimeAction==='media.layer_detach'){
+                const {items,params:p}=response.data;
+                const copy=runtimeAction==='media.layer_duplicate';
+                const {mode,target,outputConfig}=response.data;
+                const command=copy?(mode==='independent'?'agent-new-full':'agent-new'):'agent-detach';
+                const files=await (window as any).electronAPI.layerCommand({mode:command,items,id:p.id,output:outputConfig});
+                if(workspaceRevisionRef.current!==snapshot.workspaceRevision)throw Object.assign(new Error('表格已变化，未绑定新文件 '+files),{code:'STALE_WORKSPACE'});
+                const tables=structuredClone(tablesRef.current);
+                const table=tables.find((t:any)=>t.id===p.tableId)!;
+                const url=Array.isArray(files)?files[0]:files;
+                const next=copy?versionItems(items,files):items.map((v:any)=>v.layer.id===p.id?{...v,url,name:url.split(/[\\/]/).pop()}:v);
+                if(copy)appendLayerVersion(table,target,next);
+                else {
+                  const row=table.data.records.find((r:any)=>r.id===p.rowId)!;
+                  row[p.fieldId]=row[p.fieldId].map((v:any)=>v.layer?.group===p.group&&v.layer.id===p.id?next.find((i:any)=>i.layer.id===p.id):v);
+                }
+                await commitTablesFromAgent(tables,snapshot.workspaceRevision+1);
+                runtimeData={url,mode,target,group:next[0].layer.group,items:next,revision:snapshot.workspaceRevision+1};
+              }else if(runtimeAction==='media.layer_compose'){
+                const url=await (window as any).electronAPI.layerCommand({mode:'agent',items:response.data.items});
+                window.dispatchEvent(new CustomEvent('layers-refreshed',{detail:url}));
+                runtimeData={url,group:response.data.group};
+              }else if (runtimeAction === 'context.get_current' || runtimeAction === 'row.query' || runtimeAction === 'generation.get_capabilities' || runtimeAction === 'generation.preview' || runtimeAction === 'generation.run' || runtimeAction === 'media.list_crop_presets' || runtimeAction === 'media.smart_crop_preview' || runtimeAction === 'media.smart_crop_apply') {
                  const runtimeParams = response.data.params || {};
                  if (runtimeAction.startsWith('media.smart_crop_') && runtimeParams.tableId && runtimeParams.tableId !== activeTableIdRef.current) {
                     setActiveTableId(runtimeParams.tableId);
@@ -1931,21 +1963,27 @@ export default function App() {
                  const selectedFieldIds = Array.isArray(params.fieldIds) && params.fieldIds.length ? params.fieldIds.map(String) : table.data.fields.map((field: any) => field.id);
                  const fields = table.data.fields.filter((field: any) => selectedFieldIds.includes(field.id));
                  const selectedRows = Array.isArray(params.rowIds) && params.rowIds.length ? table.data.records.filter((row: any) => params.rowIds.includes(row.id)) : table.data.records;
-                 const attachments: any[] = [];
+                 const units:any[]=[];
                  selectedRows.forEach((row: any) => fields.forEach((field: any) => {
                     if (!['attachment', 'aiImage', 'aiVideo', 'url'].includes(field.type)) return;
                     const values = Array.isArray(row[field.id]) ? row[field.id] : row[field.id] ? [row[field.id]] : [];
-                    values.forEach((value: any, index: number) => {
-                       const source = typeof value === 'string' ? value : value?.url || value?.path;
-                       if (source) attachments.push({ rowId: row.id, fieldId: field.id, index, source, name: value?.name || String(source).split(/[\\/]/).pop() || `media-${index}` });
-                    });
+                    for(const unit of exportUnits(values,params.layerScope,params.ratings)){
+                      const prefix=[row.id,field.id,unit.index].join('_')+'_';
+                      const name=(prefix+(unit.item?.name||unit.url.split(/[\\/]/).pop()||'media')).replace(/[<>:"/\\|?*]/g,'_');
+                      units.push({...unit,name,stem:name.replace(/\.png$/i,''),files:unit.files.map(file=>({...file,rowId:row.id,fieldId:field.id}))});
+                    }
                  }));
+                 const planned=nameUnits(units);
+                 const checked=params.folderPath && electronApi?.getLocalFileStatus
+                   ? await avoidGroupCollisions(planned,async (_,name)=>(await electronApi.getLocalFileStatus(params.folderPath+'/'+name))?.exists===true)
+                   : planned;
+                 const attachments=checked.map(({item,url,zipPath,batch,...file})=>({...file,source:url,name:item?.name||url.split(/[\\/]/).pop()}));
                  if (runtimeAction === 'export.preview') {
-                    runtimeData = { tableId: table.id, tableName: table.name, format: params.format || 'csv', rows: selectedRows.length, fields: fields.length, attachments: attachments.length, folderPath: params.folderPath || null, mayOverwrite: false };
+                    runtimeData = { tableId: table.id, tableName: table.name, format: params.format || 'csv', rows: selectedRows.length, fields: fields.length, attachments: attachments.length, folderPath: params.folderPath || null, mayOverwrite: false, ...(params.format==='attachments'?{files:attachments,layerScope:params.layerScope||'cover'}:{}) };
                  } else if (runtimeAction === 'export.attachments') {
                     const files = [];
                     for (const item of attachments) {
-                       const filename = `${item.rowId}_${item.fieldId}_${item.index}_${item.name}`.replace(/[<>:"/\\|?*]/g, '_');
+                       const {filename}=item;
                        const savedPath = await electronApi.downloadFile({ url: item.source, filename, folderPath: params.folderPath });
                        files.push({ ...item, filename, savedPath });
                     }
@@ -3644,7 +3682,7 @@ export default function App() {
                              if (Array.isArray(val)) {
                                  const newVal = val.map(v => {
                                      const vUrl = typeof v === 'string' ? v : v.url;
-                                     if (normalizeAttachmentKey(vUrl) === targetKey) return typeof v === 'string' ? { url: vUrl, ...updatedProps } : { ...v, ...updatedProps };
+                                     if (!v?.layer && normalizeAttachmentKey(vUrl) === targetKey) return typeof v === 'string' ? { url: vUrl, ...updatedProps } : { ...v, ...updatedProps };
                                      return v;
                                  });
                                  if (JSON.stringify(newVal) !== JSON.stringify(val)) {
@@ -3659,7 +3697,7 @@ export default function App() {
                                      changed = true;
                                  }
                              } else if (val && typeof val === 'object' && !Array.isArray(val)) {
-                                 if (normalizeAttachmentKey(val.url) === targetKey) {
+                                 if (!val.layer && normalizeAttachmentKey(val.url) === targetKey) {
                                      newRec[f.id] = { ...val, ...updatedProps };
                                      changed = true;
                                  }
@@ -3764,7 +3802,7 @@ export default function App() {
             </div>
 
             <div className="grid grid-cols-1 gap-6">
-              <ApiSettings modelSettings={effectiveModelSettings} setModelSettings={setModelSettings} lang={lang} />
+              <ApiSettings tables={tables} modelSettings={effectiveModelSettings} setModelSettings={setModelSettings} lang={lang} />
             </div>
 
             <hr className="my-6 border-gray-200" />
@@ -3884,7 +3922,7 @@ export default function App() {
           onClose={() => setShowJobCenter(false)} 
           currentOssBucket={currentOssBucket}
           onLocateCell={handleLocateJobCell}
-          onBindToCell={(jobTableId, recordId, fieldId, url) => {
+          onBindToCell={(jobTableId, recordId, fieldId, url, job) => {
             if (jobTableId !== activeTableId) {
                 alert('该任务属于其他表格，请先切换到原表格后再写回。');
                 return;
@@ -3905,7 +3943,7 @@ export default function App() {
             });
             
             if (!alreadyExists) {
-                handleUpdateRecord(recordId, fieldId, [...currentValues, url]);
+                handleUpdateRecord(recordId, fieldId, [...currentValues, ...(job?.layerItems ? jobItems(job,(p:string)=>p.replace(/\\/g,'/')) : [url])]);
             }
         }} />
       )}

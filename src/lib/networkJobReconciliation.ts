@@ -1,3 +1,4 @@
+import {jobItems} from '../../agent_api/layer_model.js';
 import { normalizeAttachmentKey } from './attachmentUtils';
 
 // Keep cell coordinates intact and fold every finished job into the same cell value.
@@ -22,7 +23,7 @@ export function reconcileNetworkJobCells(records: any[], fields: any[], jobs: an
           const path = normalizePath(job.localPath);
           if (!path) { result.push(value); continue; }
           const key = normalizeAttachmentKey(path);
-          if (!keys.has(key)) { result.push(path); keys.add(key); }
+          if (!keys.has(key)) { result.push(...jobItems(job, normalizePath)); keys.add(key); }
         }
         changed = true;
       }

@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://hongs-ai-table.local/schema/table-action-api/0.1",
-  "title": "AI Table Studio 2.8.5 Table Action API v0.1 phase4.7",
+  "title": "AI Table Studio 2.8.6 Table Action API v0.1 phase4.7",
   "type": "object",
   "required": [
     "version",
@@ -108,6 +108,13 @@
         "cell.get_meta",
         "cell.link",
         "cell.unlink",
+        "media.layer_get",
+        "media.layer_duplicate",
+        "media.layer_detach",
+        "media.layer_group",
+        "media.layer_configure",
+        "media.layer_preview",
+        "media.layer_compose",
         "media.get",
         "media.attach",
         "media.copy_instance",
@@ -2740,6 +2747,400 @@
       "if": {
         "properties": {
           "action": {
+            "const": "media.layer_get"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "type": "object",
+            "required": [
+              "tableId",
+              "rowId",
+              "fieldId"
+            ],
+            "properties": {
+              "tableId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "rowId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "fieldId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "index": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "action": {
+            "const": "media.layer_duplicate"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "type": "object",
+            "required": [
+              "tableId",
+              "rowId",
+              "fieldId",
+              "group"
+            ],
+            "properties": {
+              "tableId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "rowId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "fieldId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "index": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "group": {
+                "type": "string",
+                "minLength": 1
+              },
+              "target": {
+                "type": "object",
+                "required": [
+                  "rowId",
+                  "fieldId"
+                ],
+                "properties": {
+                  "rowId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "fieldId": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "additionalProperties": false
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "reference",
+                  "linked",
+                  "independent"
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "action": {
+            "const": "media.layer_detach"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "type": "object",
+            "required": [
+              "tableId",
+              "rowId",
+              "fieldId",
+              "group",
+              "id"
+            ],
+            "properties": {
+              "tableId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "rowId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "fieldId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "index": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "group": {
+                "type": "string",
+                "minLength": 1
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "action": {
+            "const": "media.layer_group"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "type": "object",
+            "required": [
+              "tableId",
+              "rowId",
+              "fieldId",
+              "indices"
+            ],
+            "properties": {
+              "tableId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "rowId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "fieldId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "index": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "indices": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "minItems": 2,
+                "maxItems": 65,
+                "uniqueItems": true
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "action": {
+            "const": "media.layer_configure"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "type": "object",
+            "required": [
+              "tableId",
+              "rowId",
+              "fieldId",
+              "group",
+              "type"
+            ],
+            "properties": {
+              "tableId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "rowId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "fieldId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "index": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "group": {
+                "type": "string",
+                "minLength": 1
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "order": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "sourceIndex": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "type": {
+                "enum": [
+                  "move",
+                  "replace",
+                  "ungroup",
+                  "add",
+                  "remove"
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "action": {
+            "const": "media.layer_preview"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "type": "object",
+            "required": [
+              "tableId",
+              "rowId",
+              "fieldId",
+              "group"
+            ],
+            "properties": {
+              "tableId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "rowId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "fieldId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "index": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "group": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "action": {
+            "const": "media.layer_compose"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "type": "object",
+            "required": [
+              "tableId",
+              "rowId",
+              "fieldId",
+              "group",
+              "overwrite"
+            ],
+            "properties": {
+              "tableId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "rowId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "fieldId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "index": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "group": {
+                "type": "string",
+                "minLength": 1
+              },
+              "overwrite": {
+                "const": true
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "action": {
             "const": "media.get"
           }
         },
@@ -5014,6 +5415,10 @@
                 "type": "string",
                 "minLength": 1
               },
+              "folderPath": {
+                "type": "string",
+                "minLength": 1
+              },
               "format": {
                 "type": "string",
                 "enum": [
@@ -5029,6 +5434,26 @@
                   "minLength": 1
                 },
                 "uniqueItems": true
+              },
+              "layerScope": {
+                "type": "string",
+                "enum": [
+                  "cover",
+                  "group",
+                  "sources",
+                  "individual"
+                ],
+                "description": "仅成品（默认）、按成品评分整组、仅源图层、全部独立评分；普通附件照常筛选"
+              },
+              "ratings": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 5
+                },
+                "uniqueItems": true,
+                "description": "选中的星级，0 未评分，空数组不限"
               },
               "fieldIds": {
                 "type": "array",
@@ -5078,6 +5503,26 @@
                   "minLength": 1
                 },
                 "uniqueItems": true
+              },
+              "layerScope": {
+                "type": "string",
+                "enum": [
+                  "cover",
+                  "group",
+                  "sources",
+                  "individual"
+                ],
+                "description": "仅成品（默认）、按成品评分整组、仅源图层、全部独立评分；普通附件照常筛选"
+              },
+              "ratings": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 5
+                },
+                "uniqueItems": true,
+                "description": "选中的星级，0 未评分，空数组不限"
               },
               "fieldIds": {
                 "type": "array",
@@ -5209,7 +5654,7 @@
       }
     }
   ],
-  "x-action-definition-version": "1.10.1",
-  "x-app-version": "2.8.5",
+  "x-action-definition-version": "1.12.0",
+  "x-app-version": "2.8.6",
   "x-phase": "phase4.7"
 }

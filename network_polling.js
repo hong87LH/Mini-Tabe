@@ -85,10 +85,12 @@ export function startPolling(localJobId, taskId, jobStore) {
          return;
       }
 
+      if(job.model==='banana-3' && status.is_final===false){setTimeout(poll,4000);return}
       if (status.is_final || state === 'success' || state === 'completed') {
         const resultOutput = status.result_url || status.url || status.output || (status.result && status.result.video) || (status.result && status.result.videos && status.result.videos[0]) || (status.result_urls && status.result_urls[0]);
         if (resultOutput) {
-          await jobStore.patch(localJobId, { phase: 'generated', resultUrl: resultOutput });
+          const layers = job.model === 'banana-3' && job.provider !== 'comfyui' && Array.isArray(status.result_urls) && status.result_urls.length > 1;
+          await jobStore.patch(localJobId, { phase: 'generated', resultUrl: resultOutput, ...(layers ? {resultUrls: status.result_urls} : {}) });
           await notifyRenderer(jobStore, localJobId);
           startDownload(localJobId, jobStore);
           activePolls.delete(localJobId);
