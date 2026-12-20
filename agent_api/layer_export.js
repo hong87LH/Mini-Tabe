@@ -1,4 +1,4 @@
-import {layerSets} from './layer_model.js';
+import {layerExtension,layerSets} from './layer_model.js';
 
 export const exportScopes=['cover','group','sources','individual'];
 
@@ -24,9 +24,14 @@ export function exportUnits(items, scope='cover', ratings=[], fallback=(_url)=>0
   return units;
 }
 
+export function exportPath(value){
+  const path=String(value||'');
+  return /^[a-z][a-z0-9+.-]+:\/\//i.test(path)?path.split(/[?#]/,1)[0]:path;
+}
+
 export function layerFilename(stem,file) {
   const suffix=file.order?'['+String(file.order).padStart(2,'0')+']':'';
-  const ext=/\.svg(?:[?#]|$)/i.test(file.url)?'svg':'png';
+  const ext=file.order ? layerExtension(exportPath(file.url))||'png' : 'png';
   return stem+suffix+'.'+ext;
 }
 

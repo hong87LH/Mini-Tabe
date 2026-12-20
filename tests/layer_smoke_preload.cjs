@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('electronAPI',{
     return ()=>ipcRenderer.removeListener('table-action-api:request',handler);
   },
   sendTableActionResponse:(bridgeId,response)=>ipcRenderer.send('table-action-api:response',{bridgeId,response}),
+  selectDirectory:()=>ipcRenderer.invoke('test-select-directory'),
   getLayerAccess:()=>ipcRenderer.invoke('get-layer-access'),
   setLayerAccess:value=>ipcRenderer.invoke('set-layer-access',value),
   layerCommand:request=>ipcRenderer.invoke('layer-command',request)});

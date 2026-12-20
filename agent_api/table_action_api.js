@@ -1,4 +1,4 @@
-import {cloneCellLayers,initGroup, works, ungroupItem, layerSets, editGroup} from './layer_model.js';
+import {participates,bindSelection,layerSelection,isJPEG,layerExtension,cloneCellLayers,initGroup, works, ungroupItem, layerSets, editGroup} from './layer_model.js';
 // AI Table Studio v2.6.7 Table Action API v0.1 - Phase 4.7
 // Pure ESM module: no React/Electron dependency. It receives a workspace snapshot,
 // validates an action, and returns the next snapshot. The renderer decides when to commit.
@@ -856,6 +856,18 @@ function mediaCellWithIndex(request, table) {
   return { ...cell, rowId, fieldId, index };
 }
 
+// Bind only after exclusive file creation. Media indices exclude pending job slots.
+export function bindCreatedLayers(table,params,items,url) {
+  const cell=getMediaCell(table,params.rowId,params.fieldId);
+  if(cell.error)throw Error(cell.error[1]);
+  const selected=layerSelection(cell.items,params.sourceIndices);
+  if(selected.some((v,i)=>v.url!==items[i].url))throw Error('源素材已变化');
+  const group=initGroup([{url},...selected]);
+  const next=bindSelection(cell.items,params.sourceIndices,group);
+  cell.row[params.fieldId]=mediaValueFromItems(cell.field,next,cell.row[params.fieldId]);
+  return group;
+}
+
 export function appendLayerVersion(table,target,version) {
   const cell=getMediaCell(table,target.rowId,target.fieldId);
   if(cell.error)throw Error(cell.error[1]);
@@ -1547,9 +1559,23 @@ function applyAction(request, workspace) {
     if(action==='media.layer_get')return {response:success(request,{groups:[...groups.values()]})};
     let items=cell.items.slice();
     const list=groups.get(p.group);
+    if(action==='media.layer_create'){
+      let selected;
+      try{selected=layerSelection(items,p.sourceIndices)}catch(e){return invalid(e.message)}
+      if(selected.some(i=>!/^(?:[a-z]:[\\/]|[\\/]{2}|\/)/i.test(i.url)))return invalid('仅支持本地绝对路径');
+      const plan={
+        runtimeRequired:true,runtimeAction:action,params:clone(p),items:selected,
+        target:{rowId:p.rowId,fieldId:p.fieldId},sourceIndices:p.sourceIndices,
+        unselectedIndices:items.map((_,i)=>i).filter(i=>!p.sourceIndices.includes(i)),
+        outputDirectoryOf:cell.field.type==='aiImage'?null:selected[0].url,
+        newFiles:1,overwrite:false,undoable:false,requiredPermissions:actionPermissions(action,p),
+        warnings:selected.slice(1).some(isJPEG)?['非底层 JPEG 可能遮挡下层']:[]
+      };
+      return {response:success(request,plan,effects({rowsAffected:1,cellsAffected:1,mediaAffected:selected.length+1}))};
+    }
     if(action==='media.layer_group'){
       const selected=p.indices.map(n=>items[n]);
-      if(selected.some((v,n)=>!v||v.layer||!(n?/\.(png|svg)$/i:/\.png$/i).test(v.url)))return invalid('首项须为独立 PNG 成品，其余为独立 PNG/SVG');
+      if(selected.some((v,n)=>!v||v.layer||!(n?layerExtension(v.url):/\.png$/i.test(v.url))))return invalid('首项须为独立 PNG 成品，其余为独立 PNG/SVG/JPG/JPEG');
       if(selected.slice(1).some(v=>v.url===selected[0].url))return invalid('成品不能是源图层');
       initGroup(selected).forEach((v,n)=>items[p.indices[n]]=v);
     }else{
@@ -1585,13 +1611,16 @@ function applyAction(request, workspace) {
         return {response:success(request,{runtimeRequired:true,runtimeAction:action,params:clone(p),items:list,outputDirectoryOf:list[0].url},mediaEffects())};
       }
       if(action==='media.layer_preview'||action==='media.layer_compose'){
-        const plan={group:p.group,output:list[0].url,items:list};
+        const excluded=list.slice(1).filter(i=>!participates(i));
+        const plan={group:p.group,output:list[0].url,items:list,
+          ...(excluded.length?{excludedIds:excluded.map(i=>i.layer.id)}:{})};
+        if(excluded.length===list.length-1 && action==='media.layer_compose')return invalid('至少保留一层参与正式合成');
         if(action==='media.layer_preview')return {response:success(request,plan)};
         if(p.overwrite!==true)return invalid('需显式确认覆盖成品');
         return {response:success(request,{...plan,runtimeRequired:true,runtimeAction:action},effects({mediaAffected:1}))};
       }
       const url=items[p.sourceIndex]?.url;
-      if(p.type==='replace'&&!/\.(png|svg)$/i.test(url||''))return invalid('需指定同格 PNG/SVG 索引');
+      if(p.type==='replace'&&!layerExtension(url))return invalid('需指定同格 PNG/SVG/JPG/JPEG 索引');
       try{items=editGroup(items,p.group,{...p,url})}catch(e){return invalid(e.message)}
     }
     return {nextWorkspace:writeMediaItems(workspace,table,tableIndex,p.rowId,cell.field,items),response:success(request,{items},effects({rowsAffected:1,cellsAffected:1,mediaAffected:items.length}))};

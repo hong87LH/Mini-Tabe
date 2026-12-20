@@ -1,11 +1,11 @@
-// AI Table Studio v2.8.6 / Table Action API Phase 4.7
+// AI Table Studio v2.8.9 / Table Action API Phase 4.7
 // Single source of truth for action metadata, parameter schemas, CLI help and
 // the generated HTTP JSON Schema artifact.
 
 export const TABLE_ACTION_API_VERSION = '0.1';
 export const TABLE_ACTION_API_PHASE = 'phase4.7';
-export const TABLE_ACTION_APP_VERSION = '2.8.6';
-export const ACTION_DEFINITION_VERSION = '1.12.0';
+export const TABLE_ACTION_APP_VERSION = '2.8.9';
+export const ACTION_DEFINITION_VERSION = '1.15.0';
 
 const id = { type: 'string', minLength: 1 };
 const text = { type: 'string' };
@@ -302,13 +302,19 @@ export const ACTION_DEFINITIONS = {
       'linked 另存成品并共享源文件，independent 另存成品和全部源文件。两者另需 filesystem:compose 和授权根目录，不能入事务或撤销。dryRun 只预演。']
   }),
   'media.layer_detach': define({permission:'filesystem:compose',runtime:true,write:true,alwaysConfirm:true,summary:'按图层 ID 生成独立文件并更新当前实例。需要 write:media',paramsSchema:object({...mediaLocatorProperties,group:id,id},[...mediaLocatorRequired,'group','id'])}),
-  'media.layer_group': writeMedia('按原数组索引分组，首项为已有合成 PNG，其余为有序源文件；不写磁盘',object({...mediaLocatorProperties,indices:{...array(nonNegativeInteger,2,65),uniqueItems:true}},[...mediaLocatorRequired,'indices']),{alwaysConfirm:true}),
-  'media.layer_configure': writeMedia('增减源图层、调序、替换或解组。只改表格，需另行合成',object({...mediaLocatorProperties,group:id,id,order:nonNegativeInteger,sourceIndex:nonNegativeInteger,type:{enum:['move','replace','ungroup','add','remove']}},[...mediaLocatorRequired,'group','type']),{
+  'media.layer_create': define({
+    permission:'filesystem:compose',runtime:true,write:true,alwaysConfirm:true,
+    summary:'从同格有序素材另存新 PNG 并建组。无需已有成品，不覆盖文件',
+    paramsSchema:object({...mediaLocatorProperties,sourceIndices:{...array(nonNegativeInteger,2,64),uniqueItems:true}},[...mediaLocatorRequired,'sourceIndices']),
+    notes:['使用 media.get 中 2–64 个未分组的 PNG、静态 SVG、JPG/JPEG 索引，从底到顶。第一张定义画布。','需 write:media、filesystem:compose、目录授权及 confirmed。dryRun 不读取文件，不能验证实际可写性。写盘不入事务，不可撤销。']
+  }),
+  'media.layer_group': writeMedia('按原数组索引分组，首项为已有合成 PNG，其余为有序 PNG/SVG/JPG/JPEG 源文件；不写磁盘',object({...mediaLocatorProperties,indices:{...array(nonNegativeInteger,2,65),uniqueItems:true}},[...mediaLocatorRequired,'indices']),{alwaysConfirm:true}),
+  'media.layer_configure': writeMedia('增减源图层、调序、替换、设置正式显隐或解组。只改表格，需另行合成',object({...mediaLocatorProperties,group:id,id,order:nonNegativeInteger,sourceIndex:nonNegativeInteger,type:{enum:['move','replace','ungroup','add','remove','set_visibility']},includeInComposite:bool},[...mediaLocatorRequired,'group','type']),{
     alwaysConfirm:true,
-    notes:['group 和 id 均使用 media.layer_get 返回的完整值。成品 order=0，不可移动。','add 使用同格未分组 PNG/SVG 的 sourceIndex（从 0 开始），可指定 order 1..N+1，默认加在最上层。','remove 按 id 将一层移出组并保留为独立附件，至少保留一个源图层。move 使用 id 和 order 1..N。replace 使用 id 和 sourceIndex。']
+    notes:['set_visibility 使用源层 id 和布尔 includeInComposite。false 不参与正式合成，true 恢复。缺省状态为参与。至少保留一个参与层，首层始终决定画布。','group 和 id 均使用 media.layer_get 返回的完整值。成品 order=0，不可移动。','add 使用同格未分组 PNG/SVG/JPG/JPEG 的 sourceIndex（从 0 开始），可指定 order 1..N+1，默认加在最上层。','remove 按 id 将一层移出组并保留为独立附件，至少保留一个源图层。move 使用 id 和 order 1..N。replace 使用 id 和 sourceIndex。']
   }),
   'media.layer_preview': read('返回图层渲染计划及裁切范围，不写文件',object({...mediaLocatorProperties,group:id},[...mediaLocatorRequired,'group'])),
-  'media.layer_compose': define({permission:'filesystem:compose',runtime:true,write:true,alwaysConfirm:true,summary:'重新合成已授权目录内的作品；必须指定 overwrite=true，文件不支持表格撤销',paramsSchema:object({...mediaLocatorProperties,group:id,overwrite:{const:true}},[...mediaLocatorRequired,'group','overwrite'])}),
+  'media.layer_compose': define({permission:'filesystem:compose',runtime:true,write:true,alwaysConfirm:true,summary:'按参与状态重新合成已授权目录内的作品；必须指定 overwrite=true，文件不支持表格撤销',paramsSchema:object({...mediaLocatorProperties,group:id,overwrite:{const:true}},[...mediaLocatorRequired,'group','overwrite'])}),
   'media.get': read('读取 Cell 中的持久媒体实例及 Crop/Trim', object({ ...mediaLocatorProperties }, mediaLocatorRequired)),
   'media.attach': writeMedia('附加新的本地媒体路径或 URL，不允许注入 Crop/Trim', object({
     tableId: id,
@@ -460,6 +466,7 @@ const EXAMPLE_PARAMS = {
   'system.describe_action': { action: 'field.configure_ai' },
   'field.configure_ai': { tableId: 'table_xxx', fieldId: 'field_ai_image', config: { model: 'qwen-image-2.1-local', loraProfiles: ['consistency'], folderPath: 'F:/output', resolution: '{分辨率}', ratio: '{比例}' } },
   'cell.batch_set': { tableId: 'table_xxx', writeMode: 'replace', updates: [{ rowId: 'row_xxx', fieldId: 'field_xxx', value: 'Example' }] },
+  'media.layer_create': {tableId:'table_xxx',rowId:'row_xxx',fieldId:'field_media',sourceIndices:[0,1]},
   'media.layer_configure': {tableId:'table_xxx',rowId:'row_xxx',fieldId:'field_media',group:'group_xxx',type:'add',sourceIndex:4},
   'media.move': { tableId: 'table_xxx', source: { rowId: 'row_source', fieldId: 'field_media', index: 0 }, target: { rowId: 'row_target', fieldId: 'field_media' } },
   'generation.run': { tableId: 'table_xxx', fieldId: 'field_ai_xxx', rowIds: ['row_xxx'], mode: 'missing_only', idempotencyKey: 'generation-001' },
@@ -469,7 +476,7 @@ const EXAMPLE_PARAMS = {
 
 export function actionPermissions(action,params) {
   if(action==='media.layer_duplicate' && params?.mode==='reference')return ['write:media'];
-  if(['media.layer_duplicate','media.layer_detach'].includes(action))return ['filesystem:compose','write:media'];
+  if(['media.layer_duplicate','media.layer_detach','media.layer_create'].includes(action))return ['filesystem:compose','write:media'];
   const permission=ACTION_DEFINITIONS[action]?.permission;
   return permission?[permission]:[];
 }
@@ -490,6 +497,7 @@ export function describeAction(action) {
     summary: definition.summary,
     description: definition.description,
     permission: definition.permission,
+    ...(action==='media.layer_create'?{requiredPermissions:actionPermissions(action)}:{}),
     write: definition.write,
     runtime: !!definition.runtime,
     confirmation: definition.confirmation,

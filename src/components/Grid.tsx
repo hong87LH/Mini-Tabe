@@ -1,7 +1,8 @@
-import { recoverNamedGroups, initGroup, ungroupItem as stripLayer, layerSets, works, jobItems, cloneCellLayers } from '../../agent_api/layer_model.js';
+import { participates, recoverNamedGroups, isFirstNumbered, ungroupItem as stripLayer, layerSets, works, jobItems, cloneCellLayers } from '../../agent_api/layer_model.js';
 import { Layers as ReviewLayers } from "lucide-react";
+import { CombineLayers } from './CombineLayers';
 import { renderLayerStrip, LayerBadge, useLayerPanel, stepWork, runLayers } from './LayerPanel';
-import { exportScopes, exportUnits, nameUnits, avoidGroupCollisions } from '../../agent_api/layer_export.js';
+import { exportPath, exportScopes, exportUnits, nameUnits, avoidGroupCollisions } from '../../agent_api/layer_export.js';
 import { normalizeImageControls, buildImageControlParams, getLingwuImageModelProfile, getTTImageModelCapabilities, isBanana3ImageModel, isMinimaxH3ImageModel, isSeedream55ImageModel, isTT26ImageModel, listLingwuImageModelProfiles } from '../../lingwu_image_model_profiles.js';
 import { isSupportedH3VideoModel } from '../../video_param_mapper.js';
 import { composeLoraProfilePrompt, composeRegisteredWorkflowPrompt } from '../../comfyui/lora_prompt_policy.js';
@@ -1982,7 +1983,9 @@ function getGlobalThumbnailObserver() {
 }
 
 async function refreshLayerGroup(list:any[]){
-  if(!confirm('按当前顺序和裁切重新合成全部图层？将覆盖 '+list[0].url+'，其他引用此文件的单元格也会更新。'))throw Error('已取消合成');
+  const excluded=list.slice(1).filter(i=>!participates(i)).length;
+  const summary=excluded?'合成 '+(list.length-1-excluded)+' 层，跳过 '+excluded+' 层':'按当前顺序和裁切重新合成全部图层';
+  if(!confirm(summary+'？将覆盖 '+list[0].url+'，其他引用此文件的单元格也会更新。'))throw Error('已取消合成');
   await runLayers('refresh',list);
   for(const i of list){thumbnailCache.delete(i.url);fullImageBlobCache.delete(i.url)}
   await refreshVisibleGridThumbnails(document.body,new Set(list.map(i=>i.url)));
@@ -2454,7 +2457,7 @@ const MIME_EXTENSIONS: Record<string, string> = {
 };
 
 const getPathExtension = (value: unknown): string => {
-  const clean = String(value || '').split(/[?#]/, 1)[0].replace(/\\/g, '/');
+  const clean = exportPath(value).replace(/\\/g, '/');
   const match = clean.match(/\.([a-z0-9]+)$/i);
   return match?.[1]?.toLowerCase() || '';
 };
@@ -10708,21 +10711,12 @@ function AttachmentCellEditor({ value, onChange, onClose, onPreview, globalAttac
     >
       <div className="flex items-center justify-between mb-1">
         <label className="text-xs font-semibold text-gray-500">Attachments</label>
-        {fileItems.some(i=>!i.layer&&/\[0?1\]\.(png|svg)$/i.test(i.url))&&<button className="text-blue-600 text-xs" onClick={()=>{
+        {fileItems.some(isFirstNumbered)&&<button className="text-blue-600 text-xs" onClick={()=>{
           const next=recoverNamedGroups(fileItems);
           if(next.every((v:any,n:number)=>v===fileItems[n]))return alert('需同格成品 PNG 与从 [01] 连续编号的同名素材');
           onChange(next);onClose();
         }}>识别编号</button>}
-        {fileItems.filter(i=>!i.layer&&/\.(svg|png)$/i.test(i.url)).length>=2&&<button className="text-blue-600 text-xs" onClick={async()=>{
-          const sources=fileItems.filter(i=>!i.layer&&/\.(svg|png)$/i.test(i.url));
-          if(!confirm('按单元格顺序将 '+sources.length+' 个独立 PNG/SVG 从底到顶合成？成品另存到首图目录，原文件不变。'))return;
-          try{
-            const list=initGroup([{url:sources[0].url.replace(/\.[^.]+$/, '-合成.png')},...sources]);
-            list[0].url=await runLayers('new',list);
-            const next=fileItems.flatMap(i=>i===sources[0]?list:sources.includes(i)?[]:[i]);
-            onChange(next);onClose();
-          }catch(e:any){alert(e.message)}
-        }}>组合为图层</button>}
+        <CombineLayers items={fileItems} save={next=>{onChange(next);onClose()}}/>
         <button onClick={onClose} className="p-1 hover:bg-gray-100 rounded text-gray-400">
            <X className="w-3.5 h-3.5" />
         </button>

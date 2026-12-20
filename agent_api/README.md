@@ -1,8 +1,31 @@
-# AI Table Studio v2.8.6 · Table Action API v0.1 · Phase 4.7
+# AI Table Studio v2.8.9 · Table Action API v0.1 · Phase 4.7
 
 这是从 v2.6.3 分出的 Agent API 探索分支。v2.6.5 / Phase 4.7 在既有协作、完整编辑和长任务能力之上，继续降低 Agent 的调用成本，并补齐“远端已经失联、UI 仍显示处理中”的 Job 专项清理能力。
 
-当前主工程产品版本为 **v2.8.6**，Action Definition 为 **1.12.0**，协议 v0.1 / phase4.7 保持不变。Action 数量与参数以本地 action_definitions.js 和运行时 `system.get_capabilities` 为准。保存工程并重启 Electron 后加载新主进程和 preload。最新版本说明见 [v2.8.6 升级报告](../readme/90_版本记录/v2.8.6_图层工作流.md)。
+当前主工程产品版本为 **v2.8.9**，Action Definition 为 **1.15.0**，协议 v0.1 / phase4.7 保持不变。Action 数量与参数以本地 action_definitions.js 和运行时 `system.get_capabilities` 为准。保存工程并重启 Electron 后加载新主进程和 preload。最新版本说明见 [v2.8.9 升级报告](../readme/90_版本记录/v2.8.9_图层工作流.md)。
+
+## 2.8.7 · JPG/JPEG 混合图层
+
+**混合图层。** 在附件或智能图片格放入本地 JPG/JPEG、PNG、静态 SVG。点「组合为图层」，选择底图，按叠放顺序勾选其他素材。两张素材含一张 JPEG 时默认照片在底层。其余混合格保留原 PNG/SVG 选择，照片手动加入。未选素材独立保留。非底层 JPEG 可遮挡下方素材。
+画布按第一张源图视觉方向确定。输出仍为 PNG。独立复制与单层独立副本直接复制原字节。整组导出的 JPEG 保留对应格式，连续编号可识别。源文件内容应与扩展名一致，错标请先更正。原有 media.layer_group（首项 PNG 成品）、configure 的 add、replace 支持 JPEG 源层。
+
+## 2.8.8 · Agent 从素材创建图层组
+
+**从本地素材建组。** 用 media.get 查询当前图片或附件格。对 media.layer_create 传同格 sourceIndices，按从底到顶选择 2–64 个未分组的不同索引。保留未选项和待处理任务，在选中项首个原位置放入新组。普通附件在底图旁另存，智能图片使用列输出规则。重名避让，不能覆盖。media.layer_group 仍要求已有成品。
+预演示例
+```json
+{"version":"0.1","action":"media.layer_create","dryRun":true,"params":{"tableId":"t","rowId":"r","fieldId":"f","sourceIndices":[1,0]}}
+```
+预演只检查计划。正式执行删除 dryRun，顶层传 confirmed=true、当前 expectedRevision、唯一 idempotencyKey。需要 write:media 和 filesystem:compose，先授权源文件和目标目录。磁盘写入不支持表格撤销，不能加入数据事务。若写完后表格发生变化，检查错误返回的未绑定文件，避免盲目重试。
+
+## 2.8.9 · 正式合成显隐
+
+**正式参与开关。** 在图层面板选择源层，切换「参与正式合成」。关闭状态跟随本组的图层实例保存。源素材保留，眼睛仍只用于临时预览。重新合成后才会更新磁盘成品，导出前请核对。关闭底图仍以该源文件定画布，不能删除底图文件。最后一个参与层不可关闭。整组导出保留全部素材，只有工程 JSON 能保留完整状态。
+先用 media.layer_get 读组和源层 ID，缺省 includeInComposite 表示参与。用 media.layer_configure 设置，完成后单独确认 media.layer_compose 覆盖，或用 linked 另存。共享引用覆盖同一个成品，做不同版本优先关联复制。
+```json
+{"version":"0.1","action":"media.layer_configure","dryRun":true,"params":{"tableId":"t","rowId":"r","fieldId":"f","group":"完整组ID","id":"完整源层ID","type":"set_visibility","includeInComposite":false}}
+```
+设为 true 恢复。正式修改用 write:media，顶层 confirmed=true，移除 dryRun，附最新 expectedRevision。
 
 ## 1.12.0 单图和整组复制
 
@@ -14,7 +37,7 @@
 |---|---|---|---|
 | reference 普通整组复制 | 共享成品与源文件，只复制表格数据 | write:media | 支持 |
 | linked 关联复制（默认） | 新建成品，源文件共享 | write:media、filesystem:compose | 不支持 |
-| independent 独立复制 | 新建成品并复制全部 PNG/SVG 源文件 | write:media、filesystem:compose | 不支持 |
+| independent 独立复制 | 新建成品并复制全部 PNG/SVG/JPG/JPEG 源文件 | write:media、filesystem:compose | 不支持 |
 
 ```json
 {"version":"0.1","action":"media.layer_duplicate","dryRun":true,"params":{"tableId":"t","rowId":"r","fieldId":"f","group":"完整组ID","mode":"independent","target":{"rowId":"r2","fieldId":"g"}}}

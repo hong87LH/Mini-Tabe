@@ -1,6 +1,6 @@
 import React from 'react';
-import { Layers, Eye, EyeOff, RefreshCw, ChevronUp, ChevronDown, Copy, Link2, Unlink, Ungroup } from 'lucide-react';
-import { layerSets, works, editGroup, versionItems } from '../../agent_api/layer_model.js';
+import { Layers, Eye, EyeOff, ToggleLeft, ToggleRight, RefreshCw, ChevronUp, ChevronDown, Copy, Link2, Unlink, Ungroup } from 'lucide-react';
+import { participates, layerSets, works, editGroup, versionItems } from '../../agent_api/layer_model.js';
 
 const actionStyle = 'flex items-center justify-center gap-1 h-8 rounded-md whitespace-nowrap bg-transparent hover:bg-white/10 transition-colors';
 
@@ -107,6 +107,13 @@ export function useLayerPanel(items:any[],item:any,select:(i:number)=>void,save:
       }
       if(type==='detach'&&!confirm('为这一层创建独立文件副本？'))return;
       if(type==='ungroup'&&!confirm('解除图层关系并保留全部图片？'))return;
+      if(type==='set_visibility'){
+        const next=editGroup(items,group,{type,id:v.layer.id,includeInComposite:!participates(v)});
+        save(next,items.indexOf(item));
+        hide(h=>h.filter(id=>id!==v.layer.id));
+        setDirty(true);
+        return;
+      }
       const url=type==='detach'?await runLayers('detach',list,[],v.layer.id):undefined;
       const next=type==='detach'?items.map(i=>i===v?{...i,url,name:url.split(/[\\/]/).pop()}:i):editGroup(items,group,{type,id:v.layer.id,order,url});
       save(next,items.indexOf(item));
@@ -125,11 +132,26 @@ export function useLayerPanel(items:any[],item:any,select:(i:number)=>void,save:
       <div className="min-h-16 overflow-y-auto [scrollbar-width:thin]">
       {rows.map(v=>{
         const n=v.layer.order;
+        const excluded=n>0&&!participates(v);
         return <div key={v.layer.id} ref={v===item?activeRow:null} className={'flex items-center gap-1 rounded-lg mb-1 p-1 '+(v===item?'bg-blue-500/35 inset-ring-1 inset-ring-blue-400/70':'hover:bg-white/10')}>
         <button className="flex items-center gap-1 flex-1 min-w-0" title={v.url} aria-pressed={v===item} onClick={()=>preview(v)}>
-          <img src={thumb(v)} className="w-9 h-12 object-contain bg-black/30 rounded"/><span className="truncate">{n===0?'合成预览':n===1?'底图':'图层 '+n}</span>
+          <img src={thumb(v)} className={(narrow&&n>0&&save?"w-7":"w-9")+" h-12 object-contain bg-black/30 rounded"}/><span className="truncate">{n===0?'合成预览':n===1?'底图':'图层 '+n}{excluded&&<small className="block text-amber-200">不合成</small>}</span>
         </button>
-        {n>0?<button title="临时显隐" onClick={()=>{pick(list[0]);hide(h=>h.includes(v.layer.id)?h.filter(x=>x!==v.layer.id):[...h,v.layer.id])}}>{hidden.includes(v.layer.id)?<EyeOff size={15}/>:<Eye size={15}/>}</button>:save&&<button disabled={busy} title="重新合成全部图层" onClick={()=>act('refresh')}><RefreshCw size={15}/></button>}
+        {n>0?<div className="flex items-center shrink-0">
+          {save&&<button type="button" role="switch" aria-checked={!excluded}
+            aria-label={(n===1?'底图':'图层 '+n)+'参与正式合成'}
+            title={excluded?'已关闭 · 点击参与正式合成':'参与正式合成 · 点击关闭，重新合成后更新成品'}
+            disabled={busy}
+            className={'grid place-items-center w-6 h-8 rounded hover:bg-white/10 disabled:opacity-50 [&_circle]:fill-current '+(excluded?'opacity-40':'text-white')}
+            onClick={()=>act('set_visibility',v)}>
+            {excluded?<ToggleLeft size={19} absoluteStrokeWidth strokeWidth={1.25}/>:<ToggleRight size={19} absoluteStrokeWidth strokeWidth={1.25}/>}
+          </button>}
+          <button type="button" disabled={excluded} className="grid place-items-center w-6 h-8 rounded hover:enabled:bg-white/10 disabled:opacity-40"
+            title={excluded?"不参与正式合成":"临时显隐"}
+            onClick={()=>{pick(list[0]);hide(h=>h.includes(v.layer.id)?h.filter(x=>x!==v.layer.id):[...h,v.layer.id])}}>
+            {excluded||hidden.includes(v.layer.id)?<EyeOff size={15}/>:<Eye size={15}/>}
+          </button>
+        </div>:save&&<button disabled={busy} title="重新合成参与层" onClick={()=>act('refresh')}><RefreshCw size={15}/></button>}
       </div>})}
       </div>
       {save&&<fieldset disabled={busy} className="shrink-0 border-t border-white/15 pt-1.5 min-w-0">

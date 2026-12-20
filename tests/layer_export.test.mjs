@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {initGroup} from '../agent_api/layer_model.js';
-import {exportUnits,nameUnits,avoidGroupCollisions} from '../agent_api/layer_export.js';
+import {layerFilename,exportUnits,nameUnits,avoidGroupCollisions} from '../agent_api/layer_export.js';
 const group=initGroup([{url:'a.png',rating:5},{url:'bg.png'},{url:'brand.svg',rating:5},{url:'pic.png',rating:3}]);
 const mixed=[group[0],group[2],group[1],group[3],{url:'normal.jpg',rating:5},{type:'networkJob',jobId:'x'}];
 const select=(mode,ratings=[5])=>exportUnits(mixed,mode,ratings).flatMap(u=>u.files.map(f=>f.index));
@@ -27,5 +27,11 @@ test('order determines suffix, duplicate ZIP names and disk collisions rename th
 test('ordinary images and incomplete groups remain independent',()=>{
  for(const mode of ['cover','group','sources','individual']){
   assert.equal(exportUnits([group[2],'solo.jpg'],mode,[]).length,2);
+ }
+});
+
+test('layer export preserves literal hash in local paths and strips URL query and fragment',()=>{
+ for(const [url,ext] of [['C:\\#素材\\图.JPG','jpg'],['\\\\nas\\share\\#1\\a.svg','svg'],['https://example.org/a.jpeg?size=1#x.png','jpeg'],['file:///C:/a.svg#icon','svg']]){
+   assert.equal(layerFilename('poster',{order:1,url}),'poster[01].'+ext);
  }
 });

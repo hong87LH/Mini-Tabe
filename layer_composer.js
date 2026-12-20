@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import sharp from 'sharp';
-import { initGroup } from './agent_api/layer_model.js';
+import { initGroup, layerExtension, participates } from './agent_api/layer_model.js';
 
 import { reserveDownloadSet, desiredDownloadPath, reserveUniqueFilePath, releaseReservedPath } from './download_paths.js';
 
@@ -28,28 +28,35 @@ function cropRect(c,w,h){
 }
 
 async function source(file){
-  if(!path.isAbsolute(file)||!/\.(png|svg)$/i.test(file))throw Error('合成仅支持本地 PNG / SVG');
+  if(!path.isAbsolute(file)||!layerExtension(file))throw Error('合成仅支持本地 PNG / SVG / JPEG');
   const buf=await fs.promises.readFile(file);
   if(/\.svg$/i.test(file)){
     const s=buf.toString('utf8');
     if(/<!DOCTYPE|<!ENTITY|<script|<foreignObject|@import|(?:href|src)\s*=\s*["'](?!#)|url\(\s*['"]?(?![#'"])/i.test(s))throw Error('请先移除 SVG 外部资源或脚本');
   }
   const meta=await sharp(buf,options).metadata();
-  if(!['png','svg'].includes(meta.format)||meta.pages>1)throw Error('仅支持静态 PNG / SVG');
+  const ext=layerExtension(file);
+  if(meta.format!==(ext==='jpg'?'jpeg':ext)||meta.pages>1)throw Error('只支持扩展名与内容一致的静态 PNG / SVG / JPEG');
+  // Use visual dimensions for the canvas and crop, without modifying source bytes.
+  if(meta.format==='jpeg' && meta.orientation>=5 && meta.orientation<=8)
+    return {buf,...meta,width:meta.height,height:meta.width};
   return {buf,...meta};
 }
 
 export async function compose(items,hidden=[],preview=false){
   if(!items.length)throw Error('没有源图层');
+  if(!items.some(participates))throw Error('至少保留一层参与正式合成');
+  // The first source defines the canvas even when its pixels are excluded.
   const first=await source(items[0].url);
   const factor=preview?Math.min(1,1500/Math.max(first.width,first.height)):1;
   const width=Math.max(1,Math.round(first.width*factor)),height=Math.max(1,Math.round(first.height*factor));
   const overlays=[];
   for(const [k,item] of items.entries()){
-    if(hidden.includes(item.layer.id))continue;
+    if(!participates(item)||hidden.includes(item.layer.id))continue;
     const m=k?await source(item.url):first;
     const r=cropRect(item.cropData,m.width,m.height);
     let img=sharp(m.buf,options);
+    if(m.format==='jpeg')img=img.autoOrient();
     if(m.format==='svg'&&!r)img=sharp(m.buf,{...options,density:Math.max(1,Math.min(2400,Math.ceil(72*Math.min(width/m.width,height/m.height))))});
     if(r){
       const left=Math.max(0,r.left),top=Math.max(0,r.top);
@@ -68,7 +75,7 @@ export async function compose(items,hidden=[],preview=false){
 // Compose from the copied bytes so later edits to shared files cannot affect this version.
 async function copyFullVersion(requested,layers){
   const extensions=layers.map(i=>path.extname(i.url));
-  if(extensions.some(ext=>!/^\.(png|svg)$/i.test(ext)))throw Error('全量副本仅支持 PNG / SVG');
+  if(extensions.some(ext=>!layerExtension(ext)))throw Error('全量副本仅支持 PNG / SVG / JPEG');
   const paths=reserveDownloadSet(requested,extensions);
   const created=[];
   async function write(file,bytes){
@@ -101,11 +108,18 @@ function containsPath(root,file){
 }
 
 export async function layerCommand({mode,items,hidden=[],id,output}, defaultDir, roots=[process.env.HONGS_TABLE_COMPOSE_ROOT]){
+  // The future cover does not exist yet. Derive its path only from the first source.
+  const creating=mode==='agent-create';
+  if(creating){
+    if(!Array.isArray(items)||items.length<2||items.length>64||items.some(i=>!i?.url||i.layer||!layerExtension(i.url)))throw Error('无效建组素材');
+    const first=path.parse(items[0].url);
+    items=initGroup([{url:path.join(first.dir,first.name+'-合成.png')},...items]);
+  }
   const [cover,...layers]=items;
   const file=cover.url;
   if(!layers.length||!path.isAbsolute(file)||!file.toLowerCase().endsWith('.png')||layers.some(i=>path.resolve(i.url).toLowerCase()===path.resolve(file).toLowerCase()))throw Error('无效合成目标');
   if(mode==='preview')return 'data:image/png;base64,'+(await compose(layers,hidden,true)).toString('base64');
-  if(['agent','agent-new','agent-new-full','agent-detach'].includes(mode)){
+  if(['agent-create','agent','agent-new','agent-new-full','agent-detach'].includes(mode)){
     const allowed=roots.filter(root=>root&&path.isAbsolute(root));
     if(!allowed.length)throw Error('未授权图层文件操作，请检查 Agent 设置或 HONGS_TABLE_COMPOSE_ROOT');
     const rootFor=file=>{
@@ -115,11 +129,11 @@ export async function layerCommand({mode,items,hidden=[],id,output}, defaultDir,
       if(fs.lstatSync(root).isSymbolicLink())throw Error('授权目录不能是链接');
       return root;
     };
-    for(const i of items){
+    for(const i of creating?layers:items){
       const root=rootFor(i.url);
       if(!containsPath(fs.realpathSync(root),fs.realpathSync(i.url))||fs.lstatSync(i.url).isSymbolicLink())throw Error('图层文件超出授权范围');
     }
-    mode=mode==='agent'?'refresh':mode.slice(6);
+    mode=creating?'new':mode==='agent'?'refresh':mode.slice(6);
     if(mode==='new'||mode==='new-full'){
       const folder=output?(output.folderPath||defaultDir):path.dirname(file);
       if(!path.isAbsolute(folder)||/[\\/:*?"<>|]/.test(output?.filename||''))throw Error('无效的合成输出路径');
@@ -156,7 +170,7 @@ export async function layerCommand({mode,items,hidden=[],id,output}, defaultDir,
     const requested=destination ? desiredDownloadPath(destination,defaultDir,randomUUID(),'.png') : file;
     if(mode==='new-full')return await copyFullVersion(requested,layers);
     target=mode==='new'?reserveUniqueFilePath(requested):file;
-    const data=await compose(layers,hidden);
+    const data=await compose(layers);
     if(mode==='new')await fs.promises.writeFile(target,data,{flag:'wx'});
     else{
       const tmp=target+'.'+randomUUID()+'.part';

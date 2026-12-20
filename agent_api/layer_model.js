@@ -1,3 +1,23 @@
+// Shared by the editor, Action planner and filesystem renderer.
+export function layerExtension(url){
+  return typeof url==='string' ? url.match(/\.(png|svg|jpe?g)$/i)?.[1].toLowerCase() : undefined;
+}
+export const isLayerSource=item=>!!item && item.type!=='networkJob' && !item.layer && !!layerExtension(item.url);
+export const isJPEG=item=>layerExtension(item?.url)?.startsWith('jp')===true;
+export const isFirstNumbered=item=>isLayerSource(item)&&/\[0?1\]\.[^.]+$/.test(item.url);
+
+export function layerSelection(items,indices){
+  if(!Array.isArray(indices)||indices.length<2||indices.length>64||new Set(indices).size!==indices.length||
+    indices.some(n=>!Number.isInteger(n)||n<0||!isLayerSource(items[n])))
+    throw Error('请按从底到顶选择 2–64 个不同的未分组 PNG、SVG 或 JPG/JPEG 素材');
+  return indices.map(n=>items[n]);
+}
+
+export function bindSelection(items,indices,group){
+  const chosen=new Set(indices);
+  return items.flatMap((item,n)=>n===Math.min(...indices)?group:chosen.has(n)?[]:[item]);
+}
+
 // Ordinary attachments remain flat. Only complete, unambiguous groups collapse.
 export function layerSets(items) {
   const groups = new Map();
@@ -21,9 +41,15 @@ export function works(items) {
   return items.filter(i=>!i?.layer?.order || !groups.has(i.layer.group));
 }
 
+// Missing flag preserves the v2.8.6 default. Only source instances can opt out.
+export const participates=item=>item?.layer?.includeInComposite!==false;
+
 export function initGroup(items) {
   const group = crypto.randomUUID();
-  return items.map((item,order)=>({...item,layer:{group,id:crypto.randomUUID(),order}}));
+  return items.map((item,order)=>({...item,layer:{
+    group,id:crypto.randomUUID(),order,
+    ...(order>0 && !participates(item)?{includeInComposite:false}:{})
+  }}));
 }
 
 // Explicit import only: never infer order again after a group has been saved.
@@ -33,7 +59,7 @@ export function recoverNamedGroups(items) {
     if(cover?.layer||!cover?.url||!/\.png$/i.test(cover.url)||/\[\d+\]\.png$/i.test(cover.url))continue;
     const stem=cover.url.slice(0,-4);
     if(items.filter(v=>v?.url===cover.url).length!==1)continue;
-    const sources=items.filter(i=>!i?.layer&&i?.url?.startsWith(stem+'[')&&/^\[\d{1,2}\]\.(png|svg)$/i.test(i.url.slice(stem.length)));
+    const sources=items.filter(i=>!i?.layer&&i?.url?.startsWith(stem+'[')&&isLayerSource(i)&&/^\[\d{1,2}\]\.[^.]+$/.test(i.url.slice(stem.length)));
     const n=i=>Number(i.url.slice(stem.length+1).split(']')[0]);
     sources.sort((a,b)=>n(a)-n(b));
     if(!sources.length||sources.some((i,k)=>n(i)!==k+1))continue;
@@ -80,8 +106,8 @@ export function editGroup(items,group,op) {
   const list=set.slice();
   if(op.type==='add'){
     const source=items[op.sourceIndex];
-    if(!Number.isInteger(op.sourceIndex)||!source||source.layer||!/\.(png|svg)$/i.test(source.url||''))
-      throw Error('sourceIndex 必须指向同格未分组的 PNG/SVG');
+    if(!Number.isInteger(op.sourceIndex)||!isLayerSource(source))
+      throw Error('sourceIndex 必须指向同格未分组的 PNG/SVG/JPG/JPEG');
     if(source.url===set[0].url)throw Error('成品不能是源图层');
     if(set.length>=65)throw Error('最多支持 64 个源图层');
     const order=op.order??set.length;
@@ -90,6 +116,12 @@ export function editGroup(items,group,op) {
     items=items.slice();
     items[op.sourceIndex]=added;
     list.splice(order,0,added);
+  } else if(op.type==='set_visibility'){
+    if(typeof op.includeInComposite!=='boolean')throw Error('includeInComposite 必须为布尔值');
+    const layer={...list[index].layer};
+    if(op.includeInComposite)delete layer.includeInComposite;
+    else layer.includeInComposite=false;
+    list[index]={...list[index],layer};
   } else if(op.type==='remove'){
     if(list.length<=2)throw Error('需保留至少一层，请改用 ungroup');
     list.splice(index,1);
@@ -101,6 +133,7 @@ export function editGroup(items,group,op) {
     if (!op.url || op.url===set[0].url) throw Error('无效图层路径');
     list[index]={url:op.url,layer:list[index].layer};
   } else throw Error('未知图层操作');
+  if(!list.slice(1).some(participates))throw Error('至少保留一层参与正式合成');
   const changed=new Map(list.map((v,order)=>[v.layer.id,{...v,layer:{...v.layer,order}}]));
   return items.map(i=>i?.layer?.group===group?changed.get(i.layer.id):i);
 }

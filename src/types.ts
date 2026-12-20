@@ -14,7 +14,7 @@ export interface MediaTrimData {
 }
 
 export interface Attachment {
-  layer?: { group: string; id: string; order: number };
+  layer?: { group: string; id: string; order: number; includeInComposite?: boolean };
   id: string;
   url: string;
   name: string;

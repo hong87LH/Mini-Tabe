@@ -208,7 +208,7 @@ export function createTableActionServer({ app, BrowserWindow, ipcMain }) {
         }
       }
       const missingPermissions = [...requiredPermissions].filter(permission => permission==='filesystem:compose' ? !access.state().enabled : !permissions.has('*') && !permissions.has(permission));
-      const planOnly = actionName==='media.layer_duplicate' && req.body.dryRun===true && permissions.has('write:media');
+      const planOnly = ['media.layer_duplicate','media.layer_create'].includes(actionName) && req.body.dryRun===true && permissions.has('write:media');
       if (missingPermissions.length && !planOnly) {
         writeAudit({ actorId, action: actionName, requestId: req.body?.requestId || null, ok: false, code: 'PERMISSION_DENIED', requiredPermission: meta.permission });
         res.status(403).json({ ok: false, version: API_VERSION, action: actionName, requestId: req.body?.requestId || null, error: { code: 'PERMISSION_DENIED', message: `Token lacks required permission(s): ${missingPermissions.join(', ')}`, retryable: false, details: { requiredPermissions: [...requiredPermissions], missingPermissions } } });
@@ -218,7 +218,7 @@ export function createTableActionServer({ app, BrowserWindow, ipcMain }) {
       try {
         const timeoutMs = rendererActionTimeoutMs(actionName);
         const response = await enqueueDispatch(request, timeoutMs);
-        if(response?.ok && actionName==='media.layer_duplicate' && req.body.dryRun===true){
+        if(response?.ok && ['media.layer_duplicate','media.layer_create'].includes(actionName) && req.body.dryRun===true){
           response.data.missingPermissions=missingPermissions;
           response.data.composeRootConfigured=access.state().roots.length>0;
         }

@@ -1,4 +1,4 @@
-import {appendLayerVersion} from '../agent_api/table_action_api.js';
+import {bindCreatedLayers,appendLayerVersion} from '../agent_api/table_action_api.js';
 import {jobItems,versionItems} from '../agent_api/layer_model.js';
 import {exportUnits,nameUnits,avoidGroupCollisions} from '../agent_api/layer_export.js';
 import { normalizeAttachmentKey } from './lib/attachmentUtils';
@@ -1545,16 +1545,32 @@ export default function App() {
 
            const runtimeAction = response?.ok ? response?.data?.runtimeAction : null;
            const isDryRun = payload?.request?.dryRun === true;
-           if(runtimeAction==='media.layer_duplicate'){
+           if(runtimeAction==='media.layer_duplicate'||runtimeAction==='media.layer_create'){
               const {params,target}=response.data;
               const data=snapshot.tables.find((t:any)=>t.id===params.tableId)!.data;
               const field=data.fields.find((f:any)=>f.id===target.fieldId)!;
               const row=data.records.find((r:any)=>r.id===target.rowId);
-              if(field.type==='aiImage')response.data.outputConfig=imageOutputConfig(field,data.fields,row);
+              if(field.type==='aiImage')response.data.outputConfig=imageOutputConfig(field,data.fields,row,runtimeAction==='media.layer_create'?response.data.items[0].url:undefined);
            }
            if (response?.ok && runtimeAction && !isDryRun) {
               let runtimeData: any = null;
-              if(runtimeAction==='media.layer_duplicate'||runtimeAction==='media.layer_detach'){
+              if(runtimeAction==='media.layer_create'){
+                const {items,params,outputConfig}=response.data;
+                const url=await electronApi.layerCommand({mode:'agent-create',items,output:outputConfig});
+                try{
+                  if(workspaceRevisionRef.current!==snapshot.workspaceRevision)throw Object.assign(new Error('表格已变化'),{code:'STALE_WORKSPACE'});
+                  const tables=structuredClone(tablesRef.current);
+                  const table=tables.find((t:any)=>t.id===params.tableId)!;
+                  const group=bindCreatedLayers(table,params,items,url);
+                  const revision=snapshot.workspaceRevision+1;
+                  await commitTablesFromAgent(tables,revision);
+                  runtimeData={url,group:group[0].layer.group,items:group,revision};
+                }catch(e:any){
+                  throw Object.assign(new Error(e.message+'，已生成文件，请核对绑定状态 '+url),{
+                    code:e.code||'WRITE_CONFLICT',details:{createdFile:url}
+                  });
+                }
+              }else if(runtimeAction==='media.layer_duplicate'||runtimeAction==='media.layer_detach'){
                 const {items,params:p}=response.data;
                 const copy=runtimeAction==='media.layer_duplicate';
                 const {mode,target,outputConfig}=response.data;

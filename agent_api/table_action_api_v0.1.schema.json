@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://hongs-ai-table.local/schema/table-action-api/0.1",
-  "title": "AI Table Studio 2.8.6 Table Action API v0.1 phase4.7",
+  "title": "AI Table Studio 2.8.9 Table Action API v0.1 phase4.7",
   "type": "object",
   "required": [
     "version",
@@ -111,6 +111,7 @@
         "media.layer_get",
         "media.layer_duplicate",
         "media.layer_detach",
+        "media.layer_create",
         "media.layer_group",
         "media.layer_configure",
         "media.layer_preview",
@@ -2917,6 +2918,60 @@
       "if": {
         "properties": {
           "action": {
+            "const": "media.layer_create"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "type": "object",
+            "required": [
+              "tableId",
+              "rowId",
+              "fieldId",
+              "sourceIndices"
+            ],
+            "properties": {
+              "tableId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "rowId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "fieldId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "index": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "sourceIndices": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "minItems": 2,
+                "maxItems": 64,
+                "uniqueItems": true
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "action": {
             "const": "media.layer_group"
           }
         },
@@ -3028,8 +3083,12 @@
                   "replace",
                   "ungroup",
                   "add",
-                  "remove"
+                  "remove",
+                  "set_visibility"
                 ]
+              },
+              "includeInComposite": {
+                "type": "boolean"
               }
             },
             "additionalProperties": false
@@ -5654,7 +5713,7 @@
       }
     }
   ],
-  "x-action-definition-version": "1.12.0",
-  "x-app-version": "2.8.6",
+  "x-action-definition-version": "1.15.0",
+  "x-app-version": "2.8.9",
   "x-phase": "phase4.7"
 }
