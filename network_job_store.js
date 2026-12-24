@@ -103,14 +103,14 @@ export class NetworkJobStore {
     });
   }
 
-  async patch(localJobId, changes) {
+  async patch(localJobId, changes, expectedPhase) {
     return this._queueWrite(async () => {
       const jobs = await this._readAll();
       const index = jobs.findIndex(j => j.localJobId === localJobId);
-      if (index !== -1) {
-        jobs[index] = { ...jobs[index], ...changes, updatedAt: new Date().toISOString() };
-        await this._writeAll(jobs);
-      }
+      if (index === -1 || (expectedPhase && jobs[index].phase !== expectedPhase)) return false;
+      jobs[index] = { ...jobs[index], ...changes, updatedAt: new Date().toISOString() };
+      await this._writeAll(jobs);
+      return true;
     });
   }
 

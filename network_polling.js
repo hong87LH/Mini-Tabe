@@ -58,7 +58,23 @@ export function startPolling(localJobId, taskId, jobStore) {
       const creds = job.credentials || {};
       const client = createMediaProviderClient(job.provider, creds);
 
-      const statData = await client.getTaskStatus(taskId);
+      let statData;
+      try {
+        statData = await client.getTaskStatus(taskId);
+      } catch (error) {
+        if (job.provider !== 'flow' || error.httpStatus !== 400 || job.flowRecovered) throw error;
+        statData = {recoverable:true};
+      }
+      if (job.provider === 'flow' && statData.recoverable && !job.flowRecovered) {
+        try {
+          await client.recover(taskId);
+          await jobStore.patch(localJobId, {flowRecovered:true});
+        } catch (error) {
+          if (error.httpStatus !== 409) throw error;
+        }
+        setTimeout(poll, 3000);
+        return;
+      }
       const status = statData.data || statData;
       const state = status.state || status.status;
 
@@ -156,6 +172,11 @@ export async function resumePendingJobs(jobStore) {
   const jobs = await jobStore.listAll();
   for (const job of jobs) {
     if (job.phase === 'polling' && job.taskId) {
+      startPolling(job.localJobId, job.taskId, jobStore);
+    } else if (job.phase === 'creating' && job.provider === 'flow' && job.flowWaiting && !job.taskId) {
+      await jobStore.patch(job.localJobId,{phase:'failed',flowWaiting:false,lastError:{stage:'creating',message:'退出时仍在排队，未提交 Flow，请重新发起'}});
+    } else if (job.phase === 'creating' && job.provider === 'flow' && job.taskId) {
+      await jobStore.patch(job.localJobId, {phase:'polling',flowWaiting:false});
       startPolling(job.localJobId, job.taskId, jobStore);
     } else if (job.phase === 'creating' && !job.taskId) {
       await jobStore.patch(job.localJobId, {

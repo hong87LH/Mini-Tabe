@@ -221,7 +221,8 @@ export const NetworkJobCenter = ({
                   job.phase === 'submission_unknown' ? "bg-yellow-50 text-yellow-700 border-yellow-200" :
                   "bg-blue-50 text-blue-700 border-blue-200"
                 ].join(" ")}>
-                  {job.phase}
+                  {job.phase==='creating' && job.flowWaiting ? 'Flow 排队中' :
+                   job.provider==='flow' && job.phase==='polling' ? 'Flow 处理中' : job.phase}
                 </span>
               </div>
             </div>

@@ -437,7 +437,12 @@ export class ResumableDownloader {
                         totalBytes: Number(job.downloadTotalBytes) || fs.statSync(partPath).size
                     };
                 } else {
-                    downloadResult = await this._performDownload(job.resultUrl, partPath);
+                    if (job.provider === 'flow') {
+                        const { FlowClient } = await import('./flow_client.js');
+                        downloadResult = await new FlowClient(job.credentials).download(job.taskId, partPath);
+                    } else {
+                        downloadResult = await this._performDownload(job.resultUrl, partPath);
+                    }
                     await this.jobStore.patch(localJobId, {
                         downloadVerified: true,
                         downloadTotalBytes: downloadResult.totalBytes || downloadResult.size

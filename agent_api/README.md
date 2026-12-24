@@ -1,8 +1,8 @@
-# AI Table Studio v2.8.9 · Table Action API v0.1 · Phase 4.7
+# AI Table Studio v2.8.10 · Table Action API v0.1 · Phase 4.7
 
 这是从 v2.6.3 分出的 Agent API 探索分支。v2.6.5 / Phase 4.7 在既有协作、完整编辑和长任务能力之上，继续降低 Agent 的调用成本，并补齐“远端已经失联、UI 仍显示处理中”的 Job 专项清理能力。
 
-当前主工程产品版本为 **v2.8.9**，Action Definition 为 **1.15.0**，协议 v0.1 / phase4.7 保持不变。Action 数量与参数以本地 action_definitions.js 和运行时 `system.get_capabilities` 为准。保存工程并重启 Electron 后加载新主进程和 preload。最新版本说明见 [v2.8.9 升级报告](../readme/90_版本记录/v2.8.9_图层工作流.md)。
+当前主工程产品版本为 **v2.8.10**，Action Definition 为 **1.15.0**，协议 v0.1 / phase4.7 保持不变。Action 数量与参数以本地 action_definitions.js 和运行时 `system.get_capabilities` 为准。保存工程并重启 Electron 后加载新主进程和 preload。最新版本说明见 [v2.8.10 升级报告](../readme/90_版本记录/v2.8.10_Flow共享生图.md)。
 
 ## 2.8.7 · JPG/JPEG 混合图层
 

@@ -40,6 +40,8 @@ import {
   validateSelectedWorkflowResolution
 } from '../lib/generationPreviewPolicy';
 
+import { FlowJobLabel, updateFlowWaiting } from './FlowJobLabel';
+
 type NetworkJobCellItem = {
   type: 'networkJob';
   jobId: string;
@@ -4058,6 +4060,7 @@ export function Grid({ tableId, locateCellRequest, onLocateCellResult, viewMode 
     let cancelled = false;
     w.electronAPI.listNetworkJobs().then((jobs: any[]) => {
       if (cancelled) return;
+      jobs.forEach(updateFlowWaiting);
       const updates = reconcileNetworkJobCells(data.records, data.fields, jobs, normalizeLocalPathForStorage);
       if (updates.length && onUpdateRecordsBatch) onUpdateRecordsBatch(updates);
     }).catch((err: any) => console.error("Reconciliation error:", err));
@@ -4071,7 +4074,8 @@ export function Grid({ tableId, locateCellRequest, onLocateCellResult, viewMode 
     }
 
     const unsubscribe = w.electronAPI.onNetworkJobUpdated((job: any) => {
-        if (job.tableId === tableId && (job.phase === 'completed' || job.phase === 'failed')) {
+        updateFlowWaiting(job);
+        if (job.tableId === tableId && (job.phase === 'completed' || job.phase === 'failed' || job.phase === 'cancelled')) {
             const record = data.records.find(r => r.id === job.recordId);
             if (record) {
                 const existingVals = Array.isArray(record[job.fieldId]) ? record[job.fieldId] : (record[job.fieldId] ? [record[job.fieldId]] : []);
@@ -4091,7 +4095,7 @@ export function Grid({ tableId, locateCellRequest, onLocateCellResult, viewMode 
                     } else if (newVals.length !== existingVals.length) { // still need to save if we removed the networkJob marker
                         onUpdateRecord(job.recordId, job.fieldId, newVals);
                     }
-                } else if (job.phase === 'failed') {
+                } else if (job.phase === 'failed' || job.phase === 'cancelled') {
                     const newVals = existingVals.filter(v => !(v && v.type === 'networkJob' && v.jobId === job.localJobId));
                     if (newVals.length !== existingVals.length) {
                         onUpdateRecord(job.recordId, job.fieldId, newVals);
@@ -4663,7 +4667,7 @@ export function Grid({ tableId, locateCellRequest, onLocateCellResult, viewMode 
 
           if (imgSet.provider === 'gemini') {
             throw new Error("Local Gemini Image generation not natively supported in this preview without vertex AI. Please use OpenAI-compatible proxy for images.");
-          } else if (imgSet.provider === 'lingwu' || imgSet.provider === 'comfyui') {
+          } else if (imgSet.provider === 'flow' || imgSet.provider === 'lingwu' || imgSet.provider === 'comfyui') {
             const w = window as any;
             if (!w.electronAPI || !w.electronAPI.generateLingwuImage) {
                throw new Error("Local image generation requires the application to run inside the Electron client.");
@@ -4675,7 +4679,7 @@ export function Grid({ tableId, locateCellRequest, onLocateCellResult, viewMode 
             const supportsQwenLoraProfiles = imgSet.provider === 'comfyui' && supportsQwenConsistencyLora(normalizedModelName);
             // Retouch source ratio has priority over ANY user's ratio setting.
             // Normal Qwen I2I still uses the native first-image latent on auto/unset.
-            const providerImages = isQwenComfyModel && cfg.isRetouchMode
+            const providerImages = imgSet.provider === 'flow' ? finalDataUrls : isQwenComfyModel && cfg.isRetouchMode
               ? retouchReferenceImages(sourceOriginalUrls, promptOriginalUrls)
               : finalOriginalUrls;
             const requestedAspectRatio = imageRatioRequest({
@@ -4724,9 +4728,10 @@ export function Grid({ tableId, locateCellRequest, onLocateCellResult, viewMode 
                         params: params,
                         count: 1,
                         apiKey: imgSet.key,
+                        ...(imgSet.provider === 'flow' ? {flow:imgSet.flow} : {}),
                         endpoint: imgSet.endpoint || (imgSet.provider === 'comfyui' ? 'http://127.0.0.1:8188' : 'https://api.lingwu.example.com'),
                         comfyuiBatPath: imgSet.provider === 'comfyui' ? (localStorage.getItem('bitable_comfyui_bat_path') || '') : '',
-                        ossConfig: modelSettings?.oss,
+                        ossConfig: imgSet.provider === 'flow' ? undefined : modelSettings?.oss,
                         downloadConfig: {
                             filename: finalFilename,
                             folderPath: finalFolderPath,
@@ -5473,7 +5478,8 @@ export function Grid({ tableId, locateCellRequest, onLocateCellResult, viewMode 
         };
       } else if (field.type === 'aiImage') {
         const workflowResolutions = workflowValidation.workflow?.capabilities?.resolutions || [];
-        const defaultResolution = workflowResolutions.some(value => String(value).toUpperCase() === '1K') ? '1K' : 'hd';
+        const flowImage = providerInfo.provider?.provider === 'flow';
+        const defaultResolution = flowImage || workflowResolutions.some(value => String(value).toUpperCase() === '1K') ? '1K' : 'hd';
         const resolution = resolveTemplateString(cfg.resolution || defaultResolution, data.fields, record).trim();
         validateSelectedWorkflowResolution(workflowValidation.workflow, providerInfo.resolvedModel, resolution)
           .blockingReasons.forEach(reason => addReason(reason.code, reason.message, reason.details));
@@ -5496,7 +5502,13 @@ export function Grid({ tableId, locateCellRequest, onLocateCellResult, viewMode 
         };
         let providerImageParams: any = {};
         try {
-          providerImageParams = buildImageControlParams(providerInfo.resolvedModel, rawImageControls);
+          if (flowImage) {
+            const model = providerInfo.resolvedModel.toLowerCase();
+            const profile = getLingwuImageModelProfile(model);
+            if (!cfg.isRetouchMode && !profile.allowedAspectRatios?.includes(ratio)) throw Error('Flow 不支持当前比例');
+            if (model==='banana-3-flow' && !['1K','2K','1024X1024'].includes(resolution.toUpperCase())) throw Error('Flow 仅支持 1K 或 2K');
+            providerImageParams = model.endsWith('lite-flow') ? {} : {thinkingLevel:rawImageControls.thinkingLevel};
+          } else providerImageParams = buildImageControlParams(providerInfo.resolvedModel, rawImageControls);
         } catch (error: any) {
           addReason('IMAGE_PARAMETER_INVALID', error?.message || String(error));
         }
@@ -5504,9 +5516,9 @@ export function Grid({ tableId, locateCellRequest, onLocateCellResult, viewMode 
         resolvedConfig = {
           ...resolvedConfig,
           count: Number(cfg.count) || 1,
-          resolution: gifOutput ? null : resolution,
+          resolution: gifOutput || (flowImage && providerInfo.resolvedModel.toLowerCase()!=='banana-3-flow') ? null : resolution,
           ratio: gifOutput ? null : ratio,
-          ...normalizeImageControls(rawImageControls),
+          ...(flowImage ? {} : normalizeImageControls(rawImageControls)),
           ...(providerImageParams.complexity ? { complexity: providerImageParams.complexity } : {}),
           ...(providerImageParams.output_format ? { outputFormat: providerImageParams.output_format } : {}),
           ...(providerImageParams.frame_count ? { frameCount: providerImageParams.frame_count } : {}),
@@ -7132,6 +7144,9 @@ function HeaderCell({
   const selectedFunctionalLora = (draftAiImageConfig.loraProfiles || [])
     .find(profile => profile !== 'consistency') || '';
   const isTT26ImageConfig = isTT26ImageModel(configuredImageModel);
+  const flowModel = configuredImageModel.trim().toLowerCase();
+  const isFlow = /^banana-(3|2\.1|2-lite)-flow$/.test(flowModel);
+  const flowDefaultSize = isFlow && flowModel !== 'banana-3-flow';
   const isBanana3ImageConfig = isBanana3ImageModel(configuredImageModel);
   const isSeedream55ImageConfig = isSeedream55ImageModel(configuredImageModel);
   const isMinimaxH3ImageConfig = isMinimaxH3ImageModel(configuredImageModel);
@@ -7147,7 +7162,7 @@ function HeaderCell({
   const imageAspectRatioOptions = lingwuImageModelProfile.allowedAspectRatios || ['1:1', '16:9', '9:16', '4:3', '3:4'];
   const imageModelControls: Array<{ key: 'mode' | 'quality' | 'complexity'; label: string; fallback: string; options: string[][] }> = isSeedream55ImageConfig
     ? []
-    : isBanana3ImageConfig
+    : isBanana3ImageConfig || isFlow
       ? []
     : isMinimaxH3ImageConfig
       ? [{ key: 'mode', label: '模型版本', fallback: 'standard', options: [['standard', 'standard'], ['highspeed', 'highspeed']] }]
@@ -7664,6 +7679,7 @@ function HeaderCell({
                          )}
                        </div>
                        <div className="grid grid-cols-3 gap-2">
+                         {flowDefaultSize ? <div className="text-[10px] text-gray-500">分辨率<div className="text-xs py-1.5">网页默认</div></div> :
                          <div className={cn('flex flex-col', isGifOutput && 'opacity-45')} title={isGifOutput ? 'GIF 尺寸由模型决定' : undefined}>
                            <label className="block text-[10px] text-gray-500 mb-1">分辨率</label>
                            <div className="flex items-stretch border border-gray-300 bg-white rounded">
@@ -7702,7 +7718,7 @@ function HeaderCell({
                                </select>
                              </div>
                            </div>
-                         </div>
+                         </div>}
                          <div className={cn('flex flex-col', isGifOutput && 'opacity-45')} title={isGifOutput ? 'GIF 比例由模型决定' : undefined}>
                            <label className="block text-[10px] text-gray-500 mb-1">比例</label>
                            <div className="flex items-stretch border border-gray-300 bg-white rounded">
@@ -7783,22 +7799,22 @@ function HeaderCell({
                            </div>
                          ))}
                        </div>}
-                       {isBanana3ImageConfig && (
+                       {(isBanana3ImageConfig || (isFlow && flowModel !== 'banana-2-lite-flow')) && (
                          <div className="grid grid-cols-3 gap-2">
                            {([
                              { key: 'thinkingLevel', label: '生成模式', fallback: 'minimal', options: [['minimal', 'auto'], ['medium', 'mid'], ['high', 'high']] },
                              { key: 'background', label: '背景', fallback: 'AUTO', options: [['AUTO', '自动'], ['OPAQUE', '不透明'], ['TRANSPARENT', '透明']] },
                              { key: 'webSearch', label: '联网搜索', fallback: 'false', options: [['false', '关闭'], ['true', '开启']] }
-                           ] as const).map(control => (
+                           ] as const).filter(control => !isFlow || control.key === 'thinkingLevel').map(control => (
                              <div key={control.key}>
-                               <label className="block text-[10px] text-gray-500 mb-1">{control.label}</label>
+                               <label className="block text-[10px] text-gray-500 mb-1">{isFlow ? '思考等级' : control.label}</label>
                                <div className="flex items-stretch border border-gray-300 bg-white rounded">
                                  <div className="relative min-w-0 flex-1">
                                    <select aria-label={control.label} className="w-full h-full text-xs text-gray-700 p-1 pr-4 outline-none bg-transparent appearance-none"
                                      value={draftAiImageConfig[control.key] || control.fallback}
                                      onChange={e => setDraftAiImageConfig(prev => ({ ...prev, [control.key]: e.target.value }))}>
                                      {!control.options.some(option => option[0] === (draftAiImageConfig[control.key] || control.fallback)) && <option value={draftAiImageConfig[control.key]}>{draftAiImageConfig[control.key]}</option>}
-                                     {control.options.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                                     {control.options.map(([value, label]) => <option key={value} value={value}>{isFlow ? (value==='minimal'?'低':value==='medium'?'中':'高') : label}</option>)}
                                    </select>
                                    <div className="absolute right-1 top-1/2 -translate-y-1/2 pointer-events-none"><ChevronDown className="w-3 h-3 text-gray-500" /></div>
                                  </div>
@@ -9882,7 +9898,7 @@ function Cell({ tableId, record, field, isActive, forceEdit, isGeneratingCol, se
              {showFullGenerating ? (
                <div className="flex items-center gap-1.5 text-blue-500 font-medium text-xs px-1">
                  <Sparkles className="w-3.5 h-3.5 animate-pulse" />
-                 <span>Generating...</span>
+                 <FlowJobLabel jobs={networkJobItems} />
                </div>
              ) : fileItems.length > 0 ? (
                <div className={`flex items-center gap-1 overflow-x-auto w-full ${groups.has(expandedLayer) ? 'h-full [scrollbar-width:none]' : containerHeightClass}`}>
@@ -9893,8 +9909,9 @@ function Cell({ tableId, record, field, isActive, forceEdit, isGeneratingCol, se
                     const size=Number(imgSizeClass.match(/\d+/)?.[0]);
                     if (item.type === 'networkJob') {
                        return (
-                         <div key={i} className={`flex items-center justify-center shrink-0 border border-gray-200 bg-blue-50/50 rounded ${imgSizeClass}`} title={`Job ID: ${item.jobId}`}>
+                         <div key={i} className={`flex flex-col items-center justify-center shrink-0 border border-gray-200 bg-blue-50/50 rounded ${imgSizeClass}`} title={`Job ID: ${item.jobId}`}>
                            <Sparkles className="w-3.5 h-3.5 text-blue-500 animate-pulse" />
+                           <FlowJobLabel jobs={[item]} compact />
                          </div>
                        );
                     }

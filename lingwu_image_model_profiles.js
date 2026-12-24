@@ -244,6 +244,11 @@ export function normalizeLingwuModelName(model) {
 }
 
 export function getLingwuImageModelProfile(model) {
+  if (/^banana-(3|2\.1|2-lite)-flow$/i.test(String(model).trim())) return {
+    id:'ps-flow', requestMode:'flow', allowedImageSizes:['1K','2K'],
+    allowedAspectRatios:/lite/i.test(model) ? ['1:1','16:9','9:16','4:3','3:4'] : LINGWU_IMAGE_MODEL_PROFILES['banana-3'].allowedAspectRatios,
+    outputFormats:['png'], maxReferenceImages:4
+  };
   if (isTT25ImageModel(model)) return {
     id: 'lingwu-tt-image-2.5',
     requestMode: 'tt-media',

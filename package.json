@@ -1,7 +1,7 @@
 {
   "name": "react-example",
   "private": true,
-  "version": "2.8.9",
+  "version": "2.8.10",
   "type": "module",
   "main": "main.js",
   "homepage": "./",
@@ -97,6 +97,8 @@
       "media_job_runner.js",
       "media_preprocessor.js",
       "provider_registry.js",
+      "flow_client.js",
+      "flow_desktop.js",
       "comfyui_launcher.js",
       "comfyui/**/*",
       "resumable_downloader.js",

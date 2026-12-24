@@ -253,7 +253,7 @@ node scripts/table_action_client.mjs <action> --help
 
 ## 项目文件夹 Action（2026-10-13，Action Definition 1.3）
 
-项目文件夹与工程文件本身不同，是工程内对子表的一层收纳目录。产品版本为 2.8.9，API 协议仍为 0.1，当前 Action Definition 为 1.15.0。图层写盘前先读 system.get_capabilities，核对 permissions 和 layerFileAccess，再按[图层操作指南](图片分层与合成.md)预演。
+项目文件夹与工程文件本身不同，是工程内对子表的一层收纳目录。产品版本为 2.8.10，API 协议仍为 0.1，当前 Action Definition 为 1.15.0。图层写盘前先读 system.get_capabilities，核对 permissions 和 layerFileAccess，再按[图层操作指南](图片分层与合成.md)预演。
 
 - project.list：读取项目清单及各项目有序tableIds。
 - project.create：{name, projectId?}，创建空项目，返回projectId。

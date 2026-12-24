@@ -1,3 +1,4 @@
+import { FlowSettings } from './FlowSettings';
 import { LayerAccessSettings } from './LayerAccessSettings';
 import React, { useState, useRef, useEffect } from 'react';
 import { Plus, Trash2, ChevronDown, ChevronUp, Database, Server, Image as ImageIcon, Video, Download, Upload, ServerCrash, Cpu, Eye, EyeOff, BookOpen, RefreshCw, Github, Copy, Check } from 'lucide-react';
@@ -495,13 +496,19 @@ export function ApiSettings({ tables, modelSettings, setModelSettings, lang }: a
                    onClick={e => e.stopPropagation()}
                    className="w-40 border border-gray-200 rounded p-2 text-sm outline-none focus:border-blue-400 bg-gray-50"
                    value={provider.provider || 'openai'}
-                   onChange={e => updateProvider(type, idx, { provider: e.target.value })}
+                   onChange={e => {
+                     const next=e.target.value;
+                     if (next==='flow' || provider.provider==='flow') {
+                       updateProvider(type,idx,{provider:next,name:next==='flow'?'Flow · Ego':next,endpoint:'',key:'',modelName:'',modelAliases:'',flow:undefined,enabled:false});
+                     } else updateProvider(type,idx,{provider:next});
+                   }}
                  >
                    <option value="openai">OpenAI Format</option>
                    <option value="gemini">Gemini Format</option>
                     <option value="gemini-custom">Gemini Custom</option>
                     <option value="lingwu">灵悟AI Format</option>
                     <option value="comfyui">ComfyUI Local</option>
+                    {type==='image' && <option value="flow">Flow · Ego（与 PS 共用）</option>}
                  </select>
               </div>
               <button 
@@ -513,6 +520,9 @@ export function ApiSettings({ tables, modelSettings, setModelSettings, lang }: a
               </button>
             </div>
 
+            {provider.provider==='flow' ? (
+              <FlowSettings provider={provider} update={patch=>updateProvider(type,idx,patch)}/>
+            ) : <>
             <div>
               <input 
                 type="url" 
@@ -543,6 +553,7 @@ export function ApiSettings({ tables, modelSettings, setModelSettings, lang }: a
               />
             </div>
 
+            </>}
             {provider.provider === 'comfyui' && (
               <div className="rounded-lg border border-gray-200 bg-gray-50/70 p-3">
                 <div className="flex items-center justify-between gap-3 mb-2">

@@ -387,6 +387,11 @@ app.whenReady().then(async () => {
     return listComfyUIWorkflows();
   });
 
+  ipcMain.handle('connect-flow', async (_, options) => {
+    const {connectFlow} = await import('./flow_desktop.js');
+    return connectFlow(options);
+  });
+
   ipcMain.handle('check-comfyui', async (event, options = {}) => {
     try {
       const { ensureComfyUIAvailable } = await import('./comfyui_launcher.js');

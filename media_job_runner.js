@@ -120,6 +120,12 @@ export class MediaJobRunner {
         });
 
         try {
+            if (provider === 'flow') {
+                if (type !== 'image') throw Error('PS-Flow 仅支持图片');
+                const { submitFlow } = await import('./flow_desktop.js');
+                await submitFlow(this.jobStore, localJobId, options);
+                return {ok:true, localJobId, phase:'creating'};
+            }
             if (provider === 'comfyui') {
                 await ensureComfyUIAvailable({ endpoint, batPath: comfyuiBatPath });
             }
