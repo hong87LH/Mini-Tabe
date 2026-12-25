@@ -3936,6 +3936,7 @@ export default function App() {
         <NetworkJobCenter 
           lang={lang} 
           onClose={() => setShowJobCenter(false)} 
+          flowKey={[effectiveModelSettings.image].flat().find(p=>p?.provider==='flow' && p.enabled!==false && p.key)?.key}
           currentOssBucket={currentOssBucket}
           onLocateCell={handleLocateJobCell}
           onBindToCell={(jobTableId, recordId, fieldId, url, job) => {

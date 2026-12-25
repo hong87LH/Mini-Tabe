@@ -29,6 +29,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   executeOssCleanup: (ossConfig) => ipcRenderer.invoke('execute-oss-cleanup', ossConfig),
   generateLingwuVideo: (options) => ipcRenderer.invoke('generate-lingwu-video', options),
   listComfyUIWorkflows: () => ipcRenderer.invoke('list-comfyui-workflows'),
+  manageFlow: options => ipcRenderer.invoke('manage-flow', options),
   connectFlow: options => ipcRenderer.invoke('connect-flow', options),
   checkComfyUI: (options) => ipcRenderer.invoke('check-comfyui', options),
   listSkills: () => ipcRenderer.invoke('list-skills'),

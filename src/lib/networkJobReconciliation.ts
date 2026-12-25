@@ -2,7 +2,7 @@ import {jobItems} from '../../agent_api/layer_model.js';
 import { normalizeAttachmentKey } from './attachmentUtils';
 
 // Keep cell coordinates intact and fold every finished job into the same cell value.
-export function reconcileNetworkJobCells(records: any[], fields: any[], jobs: any[], normalizePath: (path: string) => string) {
+export function reconcileNetworkJobCells(records: any[], fields: any[], jobs: any[], normalizePath: (path: string) => string, tableId?:string) {
   const terminalJobs = new Map(jobs.filter(job => ['completed', 'failed', 'cancelled'].includes(job.phase)).map(job => [job.localJobId, job]));
   const updates: { recordId: string; fieldId: string; value: any[] }[] = [];
   for (const record of records) {
@@ -15,6 +15,10 @@ export function reconcileNetworkJobCells(records: any[], fields: any[], jobs: an
       let changed = false;
       for (const value of values) {
         const job = value?.type === 'networkJob' ? terminalJobs.get(value.jobId) : undefined;
+        if(job?.provider==='flow' && (job.flowNeedsReview || job.tableId!==tableId || job.recordId!==record.id || job.fieldId!==field.id)) {
+          result.push(value);
+          continue;
+        }
         if (!job || (job.phase === 'completed' && !job.localPath)) {
           result.push(value);
           continue;

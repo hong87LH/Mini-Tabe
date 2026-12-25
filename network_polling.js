@@ -1,3 +1,4 @@
+import {withFlowOrder} from './flow_client.js';
 import { isRetryableNetworkError, isRetryableHttpStatus } from './network_utils.js';
 import { createMediaProviderClient } from './provider_registry.js';
 import { ensureComfyUIAvailable } from './comfyui_launcher.js';
@@ -43,15 +44,16 @@ export async function notifyRenderer(jobStore, localJobId) {
     }
 }
 
-export function startPolling(localJobId, taskId, jobStore) {
-  if (activePolls.has(localJobId)) return;
+export function startPolling(localJobId, taskId, jobStore, onEnd) {
+  if (activePolls.has(localJobId)) { onEnd?.(); return; }
+  const finish=(reason)=>{ activePolls.delete(localJobId); onEnd?.(reason); };
   activePolls.add(localJobId);
 
   const poll = async () => {
     try {
       const job = await jobStore.getJob(localJobId);
       if (!job || job.phase !== 'polling') {
-        activePolls.delete(localJobId);
+        finish();
         return;
       }
       
@@ -62,15 +64,32 @@ export function startPolling(localJobId, taskId, jobStore) {
       try {
         statData = await client.getTaskStatus(taskId);
       } catch (error) {
-        if (job.provider !== 'flow' || error.httpStatus !== 400 || job.flowRecovered) throw error;
+        if (job.provider !== 'flow' || error.httpStatus !== 400 || (job.flowRecovered && !job.flowCheckOriginal)) throw error;
+        // After a restart only an explicit original-order lookup may retry a previously used recovery.
+        if(job.flowCheckOriginal) {
+          if(!await jobStore.patch(localJobId,{flowCheckOriginal:false,flowRecovered:false},'polling')) return finish();
+          job.flowRecovered=false;
+        }
         statData = {recoverable:true};
+      }
+      if (job.provider==='flow' && statData.waiting && onEnd && !job.flowRecovered) {
+        finish('waiting');
+        return;
       }
       if (job.provider === 'flow' && statData.recoverable && !job.flowRecovered) {
         try {
-          await client.recover(taskId);
-          await jobStore.patch(localJobId, {flowRecovered:true});
+          await withFlowOrder(taskId,async()=>{
+            const latest=await jobStore.getJob(localJobId);
+            if(latest?.phase!=='polling'||latest.flowRecovered) return;
+            if(!await jobStore.patch(localJobId,{flowRecovered:true},'polling')) return;
+            try { await client.recover(taskId); }
+            catch(error) {
+              if(error.code==='FLOW_BUSY') await jobStore.patch(localJobId,{flowRecovered:false},'polling');
+              throw error;
+            }
+          });
         } catch (error) {
-          if (error.httpStatus !== 409) throw error;
+          if (error.code !== 'FLOW_BUSY') throw error;
         }
         setTimeout(poll, 3000);
         return;
@@ -86,18 +105,18 @@ export function startPolling(localJobId, taskId, jobStore) {
         const startTime = job.pollingStartedAt ? new Date(job.pollingStartedAt).getTime() : (job.createdAt ? new Date(job.createdAt).getTime() : Date.now());
         const timeout = 600 * 1000 * 3;
         if (Date.now() - startTime > timeout) {
-          await jobStore.patch(localJobId, { phase: 'failed', lastError: { stage: 'polling', message: 'Timeout' } });
+          await jobStore.patch(localJobId, { phase: 'failed', ...(job.provider==='flow'?{flowNeedsReview:true}:{}), lastError: { stage: 'polling', message: 'Timeout' } });
           await notifyRenderer(jobStore, localJobId);
-          activePolls.delete(localJobId);
+          finish();
           return;
         }
       }
       
       if (state === 'failed' || state === 'error' || state === 'cancelled') {
          const errMsg = status.error || status.message || status.msg || "Generation failed";
-         await jobStore.patch(localJobId, { phase: 'failed', lastError: { stage: 'polling', message: errMsg } });
+         await jobStore.patch(localJobId, { phase: 'failed', ...(job.provider==='flow'?{flowAbandoned:!!status.abandoned,flowNeedsReview:!!status.recoverable && !status.abandoned}:{}), lastError: { stage: 'polling', message: errMsg } });
          await notifyRenderer(jobStore, localJobId);
-         activePolls.delete(localJobId);
+         finish();
          return;
       }
 
@@ -106,16 +125,17 @@ export function startPolling(localJobId, taskId, jobStore) {
         const resultOutput = status.result_url || status.url || status.output || (status.result && status.result.video) || (status.result && status.result.videos && status.result.videos[0]) || (status.result_urls && status.result_urls[0]);
         if (resultOutput) {
           const layers = job.model === 'banana-3' && job.provider !== 'comfyui' && Array.isArray(status.result_urls) && status.result_urls.length > 1;
-          await jobStore.patch(localJobId, { phase: 'generated', resultUrl: resultOutput, ...(layers ? {resultUrls: status.result_urls} : {}) });
+          const saved=await jobStore.patch(localJobId, { phase: 'generated', resultUrl: resultOutput, ...(layers ? {resultUrls: status.result_urls} : {}) },job.provider==='flow'?'polling':undefined);
+          if(job.provider==='flow'&&!saved) return finish();
           await notifyRenderer(jobStore, localJobId);
           startDownload(localJobId, jobStore);
-          activePolls.delete(localJobId);
+          finish();
           return;
         } else if (status.is_final) {
           const errMsg = status.error || status.message || status.msg || "Generation failed without error message";
           await jobStore.patch(localJobId, { phase: 'failed', lastError: { stage: 'polling', message: errMsg } });
           await notifyRenderer(jobStore, localJobId);
-          activePolls.delete(localJobId);
+          finish();
           return;
         }
       }
@@ -146,10 +166,10 @@ export function startPolling(localJobId, taskId, jobStore) {
          setTimeout(poll, 5000);
       } else {
          try {
-             await jobStore.patch(localJobId, { phase: 'failed', lastError: { stage: 'polling', message: e.message } });
+             await jobStore.patch(localJobId, { phase: 'failed', ...(failedJob?.provider==='flow'?{flowNeedsReview:true}:{}), lastError: { stage: 'polling', message: e.message } });
              await notifyRenderer(jobStore, localJobId);
          } catch(e2) {}
-         activePolls.delete(localJobId);
+         finish();
       }
     }
   };
@@ -174,7 +194,7 @@ export async function resumePendingJobs(jobStore) {
     if (job.phase === 'polling' && job.taskId) {
       startPolling(job.localJobId, job.taskId, jobStore);
     } else if (job.phase === 'creating' && job.provider === 'flow' && job.flowWaiting && !job.taskId) {
-      await jobStore.patch(job.localJobId,{phase:'failed',flowWaiting:false,lastError:{stage:'creating',message:'退出时仍在排队，未提交 Flow，请重新发起'}});
+      await jobStore.patch(job.localJobId,{phase:'failed',flowBlocked:false,flowWaiting:false,lastError:{stage:'creating',message:'退出时仍在排队，未提交 Flow，请重新发起'}});
     } else if (job.phase === 'creating' && job.provider === 'flow' && job.taskId) {
       await jobStore.patch(job.localJobId, {phase:'polling',flowWaiting:false});
       startPolling(job.localJobId, job.taskId, jobStore);

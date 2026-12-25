@@ -42,7 +42,7 @@ test('Flow busy retries the same request past the old 6 minute cutoff',async()=>
   const client=new FlowClient({},async(_,route,data)=>{
     assert.equal(route,'generate');
     ids.push(data.id);
-    if(ids.length<=121) throw Object.assign(Error('Flow 正忙，请等当前任务完成'),{httpStatus:409});
+    if(ids.length<=121) throw Object.assign(Error('Flow 正忙，请等当前任务完成'),{httpStatus:409,code:'FLOW_BUSY'});
     return {id:data.id};
   },async()=>{});
   await client.submit('same','test',[]);
@@ -53,7 +53,7 @@ test('cancelling during a busy response stops resubmission',async()=>{
   let active=true,attempts=0;
   const client=new FlowClient({},async()=>{
     attempts++;
-    throw Object.assign(Error('Flow 正忙'),{httpStatus:409});
+    throw Object.assign(Error('Flow 正忙'),{httpStatus:409,code:'FLOW_BUSY'});
   },async()=>{active=false});
   await assert.rejects(client.submit('stopped','test',[],()=>active),/已停止/);
   assert.equal(attempts,1);
@@ -66,4 +66,46 @@ test('unresolved previous task is never mistaken for transient busy',async()=>{
   },async()=>{});
   await assert.rejects(client.submit('wait','test',[]));
   assert.equal(attempts,1);
+});
+
+test('blocker management requires explicit capability and a valid list',async()=>{
+  for(const result of [{service:'PS-Flow'},{service:'PS-Flow',blockerManagement:1}]) {
+    const c=new FlowClient({},async(_,route)=>route==='health'?result:{});
+    await assert.rejects(c.blockers(),/升级|无效/);
+  }
+  const denied=new FlowClient({},async()=>{throw Object.assign(Error('配对错误'),{httpStatus:403})});
+  await assert.rejects(denied.blockers(),/配对错误/);
+});
+test('blocker recovery is pinned to ID and revision, never sends generation or current project',async()=>{
+  const calls=[];
+  const c=new FlowClient({flow:{project:'wrong'}},async(_,route,body)=>{
+    calls.push([route,body]);
+    return route==='status'?{status:'complete'}:{id:body.id};
+  },async()=>{});
+  const item={id:'original',revision:'opaque',canRecover:true};
+  await c.manage('recover-blocker',item);
+  assert.deepEqual(calls,[['recover-blocker',{id:'original',client:'ai-table',revision:'opaque'}],['status',{id:'original'}]]);
+});
+test('abandon requires uncertain state, capability and explicit confirmation',async()=>{
+  let writes=0;
+  const c=new FlowClient({},async(_,route,body)=>{
+    assert.equal(route,'abandon');assert.equal(body.confirm,true);writes++;
+    return {id:body.id,status:'abandoned'};
+  });
+  const item={id:'old',revision:'r',canAbandon:true,status:'uncertain'};
+  await assert.rejects(c.manage('abandon',item,false));
+  await assert.rejects(c.manage('abandon',{...item,status:'running'},true));
+  await assert.rejects(c.manage('abandon',{...item,canAbandon:false},true));
+  await c.manage('abandon',item,true);
+  assert.equal(writes,1);
+});
+test('untyped conflict and stale revision are never automatically replayed',async()=>{
+  let count=0;
+  const c=new FlowClient({},async()=>{count++;throw Object.assign(Error('Flow 正忙'),{httpStatus:409,code:'FLOW_STALE'})});
+  await assert.rejects(c.submit('same','t',[]));
+  assert.equal(count,1);
+});
+test('abandoned original never requests recovery',async()=>{
+  const c=new FlowClient({},async()=>({status:'failed',abandoned:true,recoverable:true}));
+  assert.equal((await c.getTaskStatus('id')).recoverable,false);
 });

@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import net from 'node:net';
 import {createHash} from 'node:crypto';
-import {bindFlow,postFlow,flowParams,FlowClient,modelId} from './flow_client.js';
+import {withFlowOrder,bindFlow,postFlow,flowParams,FlowClient,modelId} from './flow_client.js';
 
 function secretPath(key) {
   if (!/^flow-[a-f0-9]{64}$/.test(key)) throw Error('请重新选择 Start-Flow.bat');
@@ -93,7 +93,7 @@ async function serviceControl(action,bat,key) {
   } finally {controlling=false;}
 }
 
-export async function connectFlow({key,project,space,profileId,servicePath,browseOnly,serviceAction}={}) {
+export async function connectFlow({key,project,space,profileId,servicePath,browseOnly,serviceAction,profilesOnly}={}) {
   if (profileId) {
     const {space:created}=await postFlow(await token(key),'create-space',{id:'table-space',profileId});
     return {key,spaces:[created]};
@@ -117,7 +117,7 @@ export async function connectFlow({key,project,space,profileId,servicePath,brows
       if (!key) throw Error('请填写服务目录或 Start-Flow.bat 路径');
       code=await token(key);
     }
-    const spaces=await bindFlow(code);
+    const spaces=profilesOnly ? [] : await bindFlow(code);
     if (bat) {
       key='flow-'+createHash('sha256').update(code).digest('hex');
       await fs.writeFile(secretPath(key),safeStorage.encryptString(code));
@@ -129,6 +129,85 @@ export async function connectFlow({key,project,space,profileId,servicePath,brows
   if (url.origin!=='https://flow.google.com'||!/^\/project\/[a-zA-Z0-9-]+\/?$/.test(url.pathname)) throw Error('请粘贴 Flow 工程链接');
   const flow=await bindFlow(await token(key),url.origin+url.pathname.replace(/\/$/,''),space);
   return {flow,modelName:flow.models.map(modelId).join(',')};
+}
+
+// A blocked head retains its snapshot only while Table is running.
+const pausedHeads=new Map();
+export function wakeFlowHead(id) {
+  pausedHeads.get(id)?.resume();
+}
+
+async function waitForClear(store,id,apiKey,phase,notify) {
+  let resume;
+  const ready=new Promise(resolve=>{resume=resolve;});
+  pausedHeads.set(id,{apiKey,resume});
+  try {
+    if(!await store.patch(id,{phase:'creating',taskId:null,flowWaiting:true,flowBlocked:true},phase)) return false;
+    await notify(store,id);
+    await ready;
+    return true;
+  } finally {pausedHeads.delete(id);}
+}
+
+async function receiveOriginal(store,job,client) {
+  const id=job.taskId;
+  const status=await client.getTaskStatus(id);
+  const {startDownload,notifyRenderer}=await import('./network_polling.js');
+  if(status.abandoned) {
+    await store.patch(id,{flowNeedsReview:false,flowAbandoned:true,lastError:{stage:'polling',message:'已放弃追查，网页任务未撤销'}},'failed');
+    await notifyRenderer(store,id);
+    return;
+  }
+  if(status.state!=='success') return;
+  if(await store.patch(id,{phase:'generated',flowNeedsReview:false,resultUrl:status.result_url,lastError:null},'failed')) {
+    await startDownload(id,store);
+    if((await store.getJob(id))?.phase!=='completed') throw Error('下载未完成');
+    return true;
+  }
+}
+
+export async function manageFlow(store,{key,action,id,revision,confirm}) {
+  const apiKey=await token(key);
+  const client=new FlowClient({apiKey});
+  const jobs=(await store.listAll()).filter(j=>j.provider==='flow' && j.credentials?.apiKey===apiKey && j.taskId && j.taskId===j.localJobId);
+  let items=await client.blockers();
+  let foreignId;
+  let message='';
+  if(action!=='list') {
+    const item=items.find(x=>x.id===id && x.revision===revision);
+    if(!item) throw Error('原任务已变化，请刷新后重新选择');
+    await withFlowOrder(id,async()=>{
+      const job=jobs.find(j=>j.taskId===id);
+      if(job?.phase==='polling' && !job.flowRecovered) throw Error('表格正在核对原单，请稍后刷新');
+      await client.manage(action,item,confirm);
+      if(action==='abandon') {
+        message='已放弃追查，网页任务未撤销';
+        if(job?.phase==='failed') await receiveOriginal(store,job,client);
+      } else if(item.client==='photoshop' || !job || !['polling','failed'].includes(job.phase)) {
+        foreignId=id;
+        await client.result(id);
+        message='原图已保留在服务 outputs，未写入表格';
+      } else {
+        message='已找回原图，仅匹配原任务占位，未匹配时请在任务中心查看文件';
+      }
+    });
+    items=await client.blockers();
+  }
+  // A missing blocker never proves success. Ask for the exact original ID.
+  for(const job of jobs) {
+    if(job.taskId===foreignId||job.phase!=='failed'||job.flowAbandoned||job.resultUrl||(!job.flowNeedsReview&&!job.flowRecovered&&job.taskId!==id)) continue;
+    if(items.some(x=>x.id===job.taskId)) continue;
+    try {
+      if(await withFlowOrder(job.taskId,()=>receiveOriginal(store,job,client)))
+        message='已接收原单结果，仅回填匹配的占位。未匹配时请在任务中心查看文件';
+    } catch(e) {
+      if(e.code!=='FLOW_BUSY') message='原单结果暂不可用，请检查服务 outputs 或按原编号继续查询';
+    }
+  }
+  if(items.length===0) {
+    for(const head of pausedHeads.values()) if(head.apiKey===apiKey) head.resume();
+  }
+  return {items,message};
 }
 
 // Only the head of the local queue retries an explicit, unaccepted Flow busy response.
@@ -155,13 +234,23 @@ export async function submitFlow(store,id,options) {
     const client=new FlowClient(credentials);
     const patch=changes=>store.patch(id,changes,'creating');
     try {
-      await client.submit(id,prompt,images,
-        ()=>patch({taskId:id}),
-        ()=>patch({taskId:null}));
-      if (!await patch({phase:'polling',flowWaiting:false,pollingStartedAt:new Date().toISOString()})) return;
-      startPolling(id,id,store);
+      for(;;) {
+        try {
+          await client.submit(id,prompt,images,
+            ()=>patch({taskId:id,flowWaiting:false,flowBlocked:false}),
+            ()=>patch({taskId:null,flowWaiting:true}));
+        } catch(e) {
+          if(e.httpStatus!==409 || e.waiting!==true || e.recoverable) throw e;
+          if(!await waitForClear(store,id,credentials.apiKey,'creating',notifyRenderer)) return;
+          continue;
+        }
+        if (!await patch({phase:'polling',flowWaiting:false,pollingStartedAt:new Date().toISOString()})) return;
+        await notifyRenderer(store,id);
+        const reason=await new Promise(resolve=>startPolling(id,id,store,resolve));
+        if(reason!=='waiting'||!await waitForClear(store,id,credentials.apiKey,'polling',notifyRenderer)) return;
+      }
     } catch (error) {
-      await patch({phase:'failed',flowWaiting:false,taskId:null,lastError:{stage:'creating',message:error.message}});
+      await patch({phase:'failed',flowBlocked:false,flowWaiting:false,taskId:null,lastError:{stage:'creating',message:error.message}});
     } finally {
       pendingCount--;
       queuedBytes-=bytes;

@@ -1,3 +1,4 @@
+import {FlowBlockers} from './FlowBlockers';
 import React, { useState, useEffect } from 'react';
 import { X, Play, RefreshCw, Trash2, CheckCircle2, AlertCircle, Copy, Link as LinkIcon, Info } from 'lucide-react';
 
@@ -101,18 +102,21 @@ const translations = {
 };
 
 export const NetworkJobCenter = ({ 
+  flowKey,
   onClose, 
   lang = 'en', 
   onBindToCell,
   currentOssBucket,
   onLocateCell
 }: { 
+  flowKey?:string,
   onClose: () => void, 
   lang?: string, 
   onBindToCell?: (tableId: string, recordId: string, fieldId: string, path: string, job: any) => void,
   currentOssBucket?: string,
   onLocateCell?: (payload: { tableId: string, recordId: string, fieldId: string }) => void
 }) => {
+  const [refresh,setRefresh]=useState(0);
   const [jobs, setJobs] = useState<any[]>([]);
   const [copiedLink, setCopiedLink] = useState<string | null>(null);
   const [boundJob, setBoundJob] = useState<string | null>(null);
@@ -170,15 +174,20 @@ export const NetworkJobCenter = ({
     <div className="fixed top-0 right-0 h-full w-[420px] bg-white shadow-2xl border-l border-gray-200 z-[100] flex flex-col">
       <div className="p-4 border-b border-gray-100 flex items-center justify-between bg-gray-50/80">
         <h2 className="text-sm font-semibold text-gray-800">{t.title}</h2>
+        {flowKey && <button type="button" title="刷新共享任务" aria-label="刷新共享任务"
+          className="ml-auto mr-1 rounded p-1.5 text-gray-500 hover:bg-gray-200"
+          onClick={()=>{setRefresh(v=>v+1);void fetchJobs();}}><RefreshCw size={16}/></button>}
         <button onClick={onClose} className="p-1.5 hover:bg-gray-200 rounded text-gray-500 transition-colors">
           <X className="w-4 h-4" />
         </button>
       </div>
       <div className="flex-1 overflow-y-auto p-4 space-y-3">
+        {flowKey && <FlowBlockers refresh={refresh} flowKey={flowKey} blockedId={jobs.find(j=>j.flowBlocked && j.phase==='creating')?.localJobId}/>}
         {jobs.length === 0 && (
           <div className="text-center text-gray-400 text-sm mt-10">{t.noJobs}</div>
         )}
         {jobs.map(job => {
+          const waiting=job.provider==='flow' && job.phase==='creating' && job.flowWaiting && !job.taskId;
           const jobBucket = String(job?.ossBucket || job?.bucket || '').trim();
           const currentBucket = String(currentOssBucket || '').trim();
           const isDifferentBucket = Boolean(jobBucket && currentBucket && jobBucket !== currentBucket);
@@ -190,11 +199,15 @@ export const NetworkJobCenter = ({
             
             <button 
               type="button"
-              title={t.deleteJob}
-              aria-label={t.deleteJob}
+              title={waiting?'取消等待':t.deleteJob}
+              aria-label={waiting?'取消等待':t.deleteJob}
               className="absolute right-2 top-2 z-10 h-7 min-w-7 rounded-md px-2 text-[11px] text-gray-400 hover:bg-red-50 hover:text-red-600 focus:outline-none focus:ring-2 focus:ring-red-100"
               onClick={async (event) => {
                 event.stopPropagation();
+                if(waiting){
+                  await (window as any).electronAPI.cancelNetworkJob(job.localJobId);
+                  await fetchJobs();return;
+                }
                 const running = isActiveJobPhase(job.phase);
                 const confirmed = window.confirm(
                   running
@@ -208,20 +221,21 @@ export const NetworkJobCenter = ({
                 await handleDelete(job.localJobId);
               }}
             >
-              删除
+              {waiting?'取消等待':'删除'}
             </button>
             
-            <div className="flex items-start justify-between pr-10">
-              <div className="text-xs font-mono text-gray-500 truncate w-48" title={job.localJobId}>{job.localJobId}</div>
+            <div className="flex items-start justify-between gap-1 pr-16">
+              <div className="text-xs font-mono text-gray-500 truncate min-w-0 flex-1" title={job.localJobId}>{job.localJobId}</div>
               <div className="flex items-center gap-2">
                 <span className={[
                   "text-[10px] px-1.5 py-0.5 rounded-full font-medium border",
+                  waiting || job.flowNeedsReview ? "bg-amber-50 text-amber-700 border-amber-200" :
                   job.phase === 'generated' || job.phase === 'completed' || job.phase === 'downloaded' ? "bg-green-50 text-green-700 border-green-200" :
                   job.phase === 'failed' ? "bg-red-50 text-red-700 border-red-200" :
                   job.phase === 'submission_unknown' ? "bg-yellow-50 text-yellow-700 border-yellow-200" :
                   "bg-blue-50 text-blue-700 border-blue-200"
                 ].join(" ")}>
-                  {job.phase==='creating' && job.flowWaiting ? 'Flow 排队中' :
+                  {waiting ? '等待中' : job.flowNeedsReview?'待核对' :
                    job.provider==='flow' && job.phase==='polling' ? 'Flow 处理中' : job.phase}
                 </span>
               </div>
@@ -250,6 +264,7 @@ export const NetworkJobCenter = ({
               </div>
             )}
             
+            {waiting && <div className="text-xs text-amber-700">{job.flowBlocked?'等待上一单处理完成，请在顶部刷新共享任务':'Flow 排队中，尚未提交'}</div>}
             {job.lastError && (
               <div className="text-xs text-red-600 bg-red-50 p-2 rounded border border-red-100 mt-1">
                 {job.lastError.message}
@@ -318,13 +333,13 @@ export const NetworkJobCenter = ({
                     {t.retryDownload}
                   </button>
                )}
-               {job.phase === 'failed' && job.taskId && !job.resultUrl && (
+               {job.phase === 'failed' && !job.flowAbandoned && job.taskId && !job.resultUrl && (
                   <button 
                     onClick={() => handleContinuePolling(job.localJobId)}
                     className="text-[11px] bg-blue-50 text-blue-600 hover:bg-blue-100 px-2 py-1 rounded flex items-center gap-1"
                   >
                     <Play className="w-3 h-3" />
-                    {t.continuePolling}
+                    {job.provider==='flow'?'核对原单':t.continuePolling}
                   </button>
                )}
             </div>

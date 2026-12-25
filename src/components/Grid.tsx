@@ -4061,7 +4061,7 @@ export function Grid({ tableId, locateCellRequest, onLocateCellResult, viewMode 
     w.electronAPI.listNetworkJobs().then((jobs: any[]) => {
       if (cancelled) return;
       jobs.forEach(updateFlowWaiting);
-      const updates = reconcileNetworkJobCells(data.records, data.fields, jobs, normalizeLocalPathForStorage);
+      const updates = reconcileNetworkJobCells(data.records, data.fields, jobs, normalizeLocalPathForStorage, tableId);
       if (updates.length && onUpdateRecordsBatch) onUpdateRecordsBatch(updates);
     }).catch((err: any) => console.error("Reconciliation error:", err));
     return () => { cancelled = true; };
@@ -4079,6 +4079,8 @@ export function Grid({ tableId, locateCellRequest, onLocateCellResult, viewMode 
             const record = data.records.find(r => r.id === job.recordId);
             if (record) {
                 const existingVals = Array.isArray(record[job.fieldId]) ? record[job.fieldId] : (record[job.fieldId] ? [record[job.fieldId]] : []);
+                if(job.provider==='flow' && (job.flowNeedsReview || !data.fields.some(f=>f.id===job.fieldId) ||
+                    !existingVals.some(v=>v?.type==='networkJob' && v.jobId===job.localJobId))) return;
                 if (job.phase === 'completed' && job.localPath) {
                     const newVals = existingVals.filter(v => !(v && v.type === 'networkJob' && v.jobId === job.localJobId));
                     const storedPath = normalizeLocalPathForStorage(job.localPath);

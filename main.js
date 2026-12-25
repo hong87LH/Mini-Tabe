@@ -387,6 +387,11 @@ app.whenReady().then(async () => {
     return listComfyUIWorkflows();
   });
 
+  ipcMain.handle('manage-flow', async (_,options) => {
+    const {manageFlow}=await import('./flow_desktop.js');
+    try {return await manageFlow(getNetworkJobStore(),options);}
+    catch(e){return {error:e.message,code:e.code};}
+  });
   ipcMain.handle('connect-flow', async (_, options) => {
     const {connectFlow} = await import('./flow_desktop.js');
     return connectFlow(options);
@@ -662,6 +667,7 @@ ipcMain.handle('inspect-network-job-stale', async (event, localJobId, options = 
 ipcMain.handle('delete-network-job', async (event, localJobId) => {
   const jobStore = getNetworkJobStore();
   await jobStore.remove(localJobId);
+  (await import('./flow_desktop.js')).wakeFlowHead(localJobId);
 });
 
 ipcMain.handle('cancel-network-job', async (event, localJobId) => {
@@ -677,6 +683,7 @@ ipcMain.handle('cancel-network-job', async (event, localJobId) => {
     cancelledAt: new Date().toISOString(),
     lastError: null
   });
+  if(job.provider==='flow') (await import('./flow_desktop.js')).wakeFlowHead(localJobId);
   await notifyRenderer(jobStore, localJobId);
   return {
     ok: true,
@@ -693,12 +700,13 @@ ipcMain.handle('cancel-network-job', async (event, localJobId) => {
 ipcMain.handle('continue-network-job-polling', async (event, localJobId) => {
   const jobStore = getNetworkJobStore();
   const job = await jobStore.getJob(localJobId);
-  if (job && job.taskId) {
-    await jobStore.patch(localJobId, {
+  if (job && job.taskId && (job.provider!=='flow'||(job.phase==='failed'&&!job.flowAbandoned&&!job.resultUrl))) {
+    if(!await jobStore.patch(localJobId, {
       phase: 'polling',
+      ...(job.provider==='flow'?{flowCheckOriginal:true,flowNeedsReview:false}:{}),
       pollingStartedAt: new Date().toISOString(),
       lastError: null
-    });
+    },job.provider==='flow'?'failed':undefined)) return;
     const { startPolling } = await import('./network_polling.js');
     startPolling(job.localJobId, job.taskId, jobStore);
     await notifyRenderer(jobStore, localJobId);

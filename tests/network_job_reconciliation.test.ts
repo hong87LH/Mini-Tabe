@@ -33,3 +33,14 @@ test('supports attachment fields and leaves unrelated fields untouched', () => {
   assert.equal(reconcile(row([marker('a')]), [{ ...fields[0], type: 'attachment' }], [done('a', 'a.png')], p => p).length, 1);
   assert.equal(reconcile(row([marker('a')]), [{ ...fields[0], type: 'text' }], [done('a', 'a.png')], p => p).length, 0);
 });
+
+test('Flow recovery requires original table, row, field and placeholder, preserving pending reviews',()=>{
+  const job={...done('id','F:/image.png'),provider:'flow',tableId:'t',recordId:'row-with-hyphens',fieldId:fields[0].id};
+  const check=(patch={},values:any[]=[marker('id')])=>reconcile(row(values),fields,[{...job,...patch}],p=>p,'t');
+  for(const patch of [{tableId:'other'},{recordId:'other'},{fieldId:'other'},{phase:'failed',flowNeedsReview:true}])
+    assert.equal(check(patch).length,0);
+  assert.equal(check({},[]).length,0);
+  assert.equal(check({},[marker('other')]).length,0);
+  assert.deepEqual(check({},[marker('id'),marker('id')])[0].value,['F:/image.png']);
+  assert.deepEqual(check({},[marker('id'),'F:/image.png'])[0].value,['F:/image.png']);
+});
