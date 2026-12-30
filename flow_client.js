@@ -63,6 +63,21 @@ export async function withFlowOrder(id, action) {
   try { return await action(); } finally { handling.delete(id); }
 }
 
+// Isolated renderer owns Google credentials. Only fixed labels return to the service.
+let diagnosticReader;
+export function setFlowReviewer(reader){diagnosticReader=reader;}
+async function requestRepair(client,id,hint){
+  if(!diagnosticReader||hint.client!=='ai-table'||!/^[a-f0-9]{32}$/.test(hint.ticket))return;
+  const choice=await diagnosticReader({mode:'repair',decision:hint.decision,state:hint.state,reason:hint.reason});
+  if(typeof choice==='string'&&/^[a-z][a-z0-9_]{0,31}$/.test(choice))
+    await client.call('control-repair',{id,client:'ai-table',ticket:hint.ticket,choice});
+}
+async function reviewHint(client,hint) {
+  if(!diagnosticReader||hint.client!=='ai-table'||!/^[a-f0-9]{32}$/.test(hint.ticket))return;
+  const label=await diagnosticReader({decision:hint.decision,phase:hint.phase,signals:hint.signals,outcome:hint.outcome});
+  if(typeof label==='string'&&/^[a-z][a-z0-9_]{0,31}$/.test(label))
+    await client.call('case-review',{id:'table-review',client:'ai-table',ticket:hint.ticket,label});
+}
 export class FlowClient {
   constructor(credentials,post=postFlow,wait=sleep) {
     this.wait=wait;
@@ -101,6 +116,7 @@ export class FlowClient {
   }
   async submit(id,prompt,images,active=()=>true,onBusy=()=>{}) {
     const data={...this.request,id,client:'ai-table',prompt,images};
+    if(diagnosticReader)data.repairVersion=1;
     for (let i=0;;i++) {
       if (!await active()) throw Error('已停止等待 Flow');
       try { return await this.call('generate',data); }
@@ -114,7 +130,9 @@ export class FlowClient {
     }
   }
   async getTaskStatus(id) {
-    const task=await this.call('status',{id});
+    const task=await this.call('status',diagnosticReader?{id,reviewClient:'ai-table',repairVersion:1,decisionVersion:2}:{id});
+    if(task.status==='running'&&task.repair)requestRepair(this,id,task.repair).catch(()=>{});
+    if(task.status==='failed'&&task.diagnosis)reviewHint(this,task.diagnosis).catch(()=>{});
     if (task.status==='complete') return {state:'success',result_url:'ps-flow://result/'+id+'.png'};
     if (task.status==='failed') return {state:'failed',error:task.error,recoverable:!task.abandoned && !!task.recoverable,waiting:task.waiting===true,abandoned:task.abandoned===true};
     return {state:'running'};

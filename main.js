@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import {setFlowReviewer} from './flow_client.js';
 import { createThumbnailScheduler, normalizeThumbnailPath, thumbnailKey } from './thumbnail_scheduler.js';
 const nativeThumbnailScheduler = createThumbnailScheduler(3);
 let thumbnailRefreshSequence = 0;
@@ -227,6 +228,15 @@ function createWindow() {
     }
   });
 
+  setFlowReviewer(hint=>new Promise(resolve=>{
+    if(win.isDestroyed())return resolve('unavailable');
+    const reply='flow-review-'+crypto.randomUUID();
+    const finish=label=>{clearTimeout(timer);ipcMain.removeListener(reply,receive);resolve(label);};
+    const receive=(event,label)=>{if(event.sender===win.webContents)finish(label);};
+    const timer=setTimeout(()=>finish('unavailable'),12000);
+    ipcMain.on(reply,receive);
+    try{win.webContents.send('flow-review',reply,hint);}catch{finish('unavailable');}
+  }));
   win.loadURL(
     isDev
       ? 'http://localhost:5173'
